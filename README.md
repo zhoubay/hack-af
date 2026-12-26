@@ -7,9 +7,10 @@ rule and compare it against its parent on the same public examples.
 [中文指南](README.zh-CN.md) · [Contribute](CONTRIBUTING.md) · [Rule catalog](rules/README.md) · [Record history](records/README.md) · [V0 evidence](records/v0.json)
 
 hack-af is a private community project for white-box protein backbone prediction.
-It contains the V0 predictor, its provenance and an independent copy of the public
-practice evaluator. A PR contributes to the shared implementation. Official contest
-entry and blind scoring are separate organizer operations.
+The `v0` tag preserves the original predictor and its provenance. The repository
+includes an independent copy of the public practice evaluator. A PR contributes
+to the shared implementation. Organizers handle official contest entries and
+blind scoring separately.
 
 ## Follow the project
 
@@ -27,11 +28,10 @@ Run host commands only in your own trusted checkout. You can audit V0 and
 review two commits without a model, GPU, Docker, network or Harbor login.
 
 ```sh
-make check
-make test
-make verify-v0
+make check test
 git switch -c my-rule main
 # Edit submission/ and rules/catalog.json. Add a regression test.
+make check test
 git add submission rules tests
 git commit -m "Explain the rule change and its expected effect"
 make review BASE=main CANDIDATE=HEAD OUT=build/review-01
@@ -42,6 +42,15 @@ Commit your changes first. Use a new output directory for each run.
 For a fork, use the fetched upstream branch as the base. To integrate someone
 else's patch, start a branch from their commit or merge their branch and retain
 their attribution.
+
+To verify the original submission fingerprints and rebuild the V0 table,
+use a separate worktree at the `v0` tag. Choose an unused directory.
+
+```sh
+git worktree add --detach ../hack-af-v0 refs/tags/v0
+make -C ../hack-af-v0 verify-v0
+git worktree remove ../hack-af-v0
+```
 
 ## Compare predictions locally
 

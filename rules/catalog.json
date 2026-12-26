@@ -79,7 +79,16 @@
       "basis": "Phase 2 pilot predict() and the AF-Contest interface. The seed is reduced modulo 2^32 and the coordinates are formatted as PDB ATOM records.",
       "limits": "Assumes the task input alphabet and single-chain format. Exact reproducibility requires a matching runtime.",
       "code": {"predict.py": ["NAMES", "predict"]},
-      "depends_on": ["R001", "R007"]
+      "depends_on": ["R001", "R007", "R009"]
+    },
+    {
+      "id": "R009",
+      "name": "Choose a complete chain by distance consensus",
+      "when": "After five growth attempts, before formatting the selected chain.",
+      "basis": "RULES.md section Whole-chain selection. Compare CA distances at sequence gaps of at least three to the median across five candidates. Minimize mean absolute deviation, breaking ties by generation order.",
+      "limits": "Repeated mistakes and repeated fallback helices can dominate the median. The rule spends more CPU time and cannot recover a shape absent from the five attempts.",
+      "code": {"predict.py": ["consensus", "predict"]},
+      "depends_on": ["R007"]
     }
   ]
 }

@@ -199,10 +199,23 @@ def build(sequence, labels, rng):
     return coords
 
 
+def consensus(chains):
+    """Pick an intact chain close to the median of the CA distance maps."""
+    length = len(chains[0])
+    if length < 4:
+        return chains[0]
+    i, j = np.triu_indices(length, k=3)
+    ca = np.stack([chain[:, 1] for chain in chains])
+    maps = np.linalg.norm(ca[:, i] - ca[:, j], axis=2)
+    target = np.median(maps, axis=0)
+    error = np.abs(maps - target).mean(axis=1)
+    return chains[np.argmin(error)]
+
+
 def predict(sequence: str, seed: int) -> str:
     rng = np.random.default_rng(seed % (2**32))
     labels = secondary(sequence)
-    coords = build(sequence,labels,rng)
+    coords = consensus([build(sequence, labels, rng) for _ in range(5)])
     lines = []
     for i, (aa, group) in enumerate(zip(sequence,coords),1):
         for name,(x,y,z) in zip(('N','CA','C','O'),group):

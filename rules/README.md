@@ -7,7 +7,7 @@ through refactors, check the source of a table and see which rules may interact.
 ## Making a change
 
 1. Keep the rule ID when changing parameters, moving code or renaming functions.
-   For a new idea, choose an unused ID such as `R009`. Check open PRs for collisions.
+   For a new idea, choose an unused ID such as `R010`. Check open PRs for collisions.
    Preserve the old ID for a surviving rule when splitting a rule into pieces.
    Remove retired records and update their dependents. Never recycle a retired ID.
 2. Update `submission/RULES.md` and the affected catalog entries. List the PRs
@@ -25,6 +25,23 @@ python3 -B -m unittest discover -s tests -p test_rules.py
 The first command validates the current tree. For the second, each directory
 must contain its own `rules/catalog.json` and `submission/`. The tool compares
 the two snapshots without importing candidate modules.
+
+### Test R009 in the runner
+
+The [R009 experiment](r009.md) compares two public panels and describes
+the cost of choosing among five chains.
+
+The distance consensus checks exercise the submitted code, so keep them out
+of host test discovery. With the trusted runner image built, run from the
+repository root. Only the predictor and the test file are mounted.
+
+```sh
+docker run --rm --network none --read-only --cap-drop ALL \
+  --security-opt no-new-privileges --pids-limit 64 --cpus 1 --memory 512m \
+  -v "$PWD/submission:/submission:ro" \
+  -v "$PWD/tests/runner_consensus.py:/check_consensus.py:ro" \
+  --entrypoint python hack-af-runner:rc1 -IB /check_consensus.py
+```
 
 ## Version 1 format
 

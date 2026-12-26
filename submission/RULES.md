@@ -74,6 +74,25 @@ After nine failures use a single ideal helix to ensure a continuous chain.
 The search sizes are hand-set runtime limits. Energy scales and torsion mixtures
 are hand-chosen qualitative preferences, with no fitted weights.
 
+## Whole-chain selection
+
+R009 calls the same growth procedure five times for a single set of labels.
+The attempts share one random number stream. The first attempt reproduces the
+previous choice for the same seed and runtime. Five is a hand-set search budget
+that gives an odd number of candidates and limits the extra work.
+
+For each residue pair with j - i >= 3, take the median of the five CA distances.
+The gap excludes neighbors and next-neighbors, where local geometry constrains
+the distance. Score each candidate by its mean absolute distance from those
+medians, giving every retained pair equal weight. Return the entire candidate
+with the smallest error. Use the first candidate on a tie or if no pair qualifies.
+This preserves the chosen backbone geometry and needs no coordinate alignment.
+
+The rule assumes the candidates tend to agree on useful distances. A shared
+mistake, especially several copies of the emergency helix, can win the vote.
+Growth costs up to five attempts per input and distance maps use quadratic
+space in sequence length. The rule adds no data or fitted parameters.
+
 ## Limitations
 
 Local composition and ideal geometry cannot recover unique long-range contacts.

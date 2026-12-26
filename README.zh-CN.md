@@ -15,21 +15,28 @@ V0 原始导入提交在 12 条开发样例上均有效，均分 **0.180917**。
 在可信的 Linux amd64 工作副本中使用 Git、GNU Make、Python 3.11 或更新版本。核验 V0 时，Python 的 SQLite 需要支持 `deserialize`。
 
 ```bash
-make verify-v0
-make test
+make check test
 git switch -c my-rule main
 ```
 
 查看[规则目录](rules/catalog.json)和[算法说明](submission/RULES.md)。修改规则时，保留原编号，更新实现、说明、适用条件、来源和测试。只改文档时也可以保留一次独立提交。
 
 ```bash
-make check
+make check test
 git add submission rules tests
 git commit -m "说明改动依据及预期影响"
 make review BASE=main CANDIDATE=HEAD OUT=build/review-01
 ```
 
 以上步骤无需 Docker。`make review` 只比较已提交的版本。基于他人的分支修改时，可以用已获取的上游提交号替换 `main`，在 PR 中链接上游并保留原作者。
+
+如需核验原始提交的指纹并重建 V0 统计表，请选择一个尚不存在的目录，单独检出 `v0` 标签。
+
+```bash
+git worktree add --detach ../hack-af-v0 refs/tags/v0
+make -C ../hack-af-v0 verify-v0
+git worktree remove ../hack-af-v0
+```
 
 ## 运行公开对比
 
