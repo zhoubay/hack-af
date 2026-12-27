@@ -49,7 +49,7 @@
       "id": "R005",
       "name": "Rank candidate blocks",
       "when": "Order the candidates at a growth step before applying clearance checks.",
-      "basis": "Phase 2 pilot, RULES.md section Geometry and search. The weights assigned in build and the terms in rank encode hand-chosen preferences for compactness and space to continue growth.",
+      "basis": "Phase 2 pilot, RULES.md section Geometry and search. The weights assigned in build and the terms in rank encode hand-chosen preferences for compactness and space to continue growth. The first block uses each candidate CA centroid for both terms to avoid an artificial N-terminal anchor. Later blocks use the prefix centroid.",
       "limits": "A lower local cost need not improve the final score. Flexible regions may become too compact.",
       "code": {"predict.py": ["build", "distances", "rank"]},
       "depends_on": ["R002"]

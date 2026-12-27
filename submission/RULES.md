@@ -61,10 +61,12 @@ and coils have a wider choice with positive phi favored for Gly and restricted
 phi for Pro. predict() seeds NumPy with the supplied integer modulo 2^32.
 
 rank() minimizes the sum of squared CA distances to the previous CA centroid
-(or origin initially), scaled by 0.012 and weighted 1.45 for AILMFVWYC
+(for the first block, to each candidate's own unweighted CA centroid), scaled by 0.012 and weighted 1.45 for AILMFVWYC
 and 0.75 otherwise to favor nonpolar burial. The tip pays 0.1 times squared
 shortfall below radius 1.7 times the cube root of the current chain length to
-leave room to continue growing. Each new nonadjacent CA pair pays 0.45 times
+leave room to continue growing. The tip uses the same centroid as compactness.
+The first-block convention avoids treating the N terminus as the center of
+the fold, but can still favor overcompact starts. Each new nonadjacent CA pair pays 0.45 times
 the positive part of 23 minus its squared distance to discourage close packing
 below about 4.8 angstroms. clear() checks all new nonadjacent backbone atom
 pairs at a stricter-than-required 2.05 angstrom minimum. Take the first clear

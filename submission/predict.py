@@ -128,7 +128,8 @@ def rank(old, options, buried):
     m = len(old)
     w = x.shape[1]
     ca = old[:,1,:]
-    center = ca.mean(axis=0) if m else np.zeros(3)
+    # With no prefix, use each candidate's centroid to avoid anchoring at CA 1.
+    center = ca.mean(axis=0) if m else x.mean(axis=1, keepdims=True)
     radius2 = np.sum((x-center)**2,axis=2)
     score = (radius2 * buried).sum(axis=1) * 0.012
     # Place a modest penalty on burying the end needed for future growth.
