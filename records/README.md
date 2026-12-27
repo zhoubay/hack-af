@@ -30,18 +30,51 @@ Rule changes are relative to the previous integrated snapshot. A rule can
 change because its catalog entry or a registered code symbol changed. This
 does not detect every possible behavior change. Review the complete patch.
 
+## Choose a development tier
+
+Each tier uses a prefix of the same public cases ordered by ID. The prefixes
+overlap. Check the results on the additional cases when reviewing a gain.
+
+| Tier | Public cases | When to use it | Receipt in `records/evidence/` |
+| --- | ---: | --- | --- |
+| `quick` | 12 | Get early feedback on a PR | `<revision>.json` |
+| `extended` | 100 | Check whether a change holds on the next 88 cases before merging | `<revision>.100.json` |
+| `full` | 1,000 | Review a milestone on the entire development set | `<revision>.1000.json` |
+
+One commit can have all three receipts. Each report contributes only its
+complete panel. For example, a full report can show the first 12 cases in
+its summary, but only a separate quick comparison can produce a quick receipt.
+The timeline shows the contribution once, with a separate chart for each
+panel. In `history.json`, read `versions[].evaluations` for all measurements.
+Legacy score fields on each version mirror the smallest available panel.
+
 ## Record an integrated version
 
 Maintainers first review the code, attribution and provenance of the result.
 Use a trusted comparison artifact, or rerun the comparison in a trusted checkout
 with a fixed pair of local Docker images. The following commands assume the
 target revision is the current HEAD and its first parent is the comparison base.
+Choose one tier at a time. Use a fresh output directory for each run.
 
 ```bash
 revision=$(git rev-parse HEAD)
-make compare BASE=HEAD^1 CANDIDATE=HEAD LIMIT=12 OUT=build/milestone
-make record REVISION="$revision" REPORT=build/milestone/comparison.json
-git add "records/evidence/$revision.json"
+tier=quick
+out="build/$revision-$tier"
+make compare BASE="$revision^1" CANDIDATE="$revision" TIER="$tier" OUT="$out"
+cat "$out/comparison.md"
+```
+
+After review, import the report using the same shell variables. To add
+another tier for the same revision, keep `revision` fixed and repeat from
+the `tier` assignment with `tier=extended` or `tier=full`.
+
+```bash
+make record REVISION="$revision" REPORT="$out/comparison.json"
+case "$tier" in
+  quick)    git add "records/evidence/$revision.json" ;;
+  extended) git add "records/evidence/$revision.100.json" ;;
+  full)     git add "records/evidence/$revision.1000.json" ;;
+esac
 git diff --cached -- records/evidence
 ```
 
@@ -55,7 +88,7 @@ make history
 
 The record command writes one proposed receipt and never commits it.
 The history command reads committed receipts only. Importing the same file
-twice is harmless. New scores cannot replace an existing receipt. Only earlier
+twice is harmless. Each revision can have only one receipt per tier. Only earlier
 first-parent commits are eligible. Changes or deletions to earlier evidence
 cause validation to fail. Use a new revision for a fresh measurement.
 
@@ -70,19 +103,22 @@ match the exact PR parents. A squash can reuse the merge result if its parent
 matches the tested base. If the base changed, rerun the comparison.
 For an initial baseline, `SIDE=base` accepts only the exact measured base commit.
 
-The receipt stores the SHA-256 of the original report, the source hashes,
-the measurement settings and the selected public scores. Its case rows are
-ordered tuples of ID, length, status and score. Keep the original run for audit.
+The importer verifies the full ordered list of IDs and lengths for the declared
+case count. Older reports without a tier name still work at standard sizes.
+An explicit tier must agree with the count. The receipt stores the SHA-256 of
+the original report, the source hashes, the measurement settings and the
+selected public scores. Its case rows are ordered tuples of ID, length,
+status and score. Keep the original run for audit.
 Hashes establish consistency. They do not authenticate a submitter or prove
 that the reported run occurred. Review changes to `records/evidence/`, the
 workflows and the tooling as trusted maintainer operations.
 
 ## What counts as a record
 
-- Use the first 12 public cases by ID, with the pinned development snapshot,
-  seed 42 and 120-second timeout. Three-case quick checks, the old 20-case
+- Use a 12-, 100- or 1,000-case panel with the pinned development snapshot,
+  seed 42 and 120-second timeout. Other sample sizes, the old 20-case
   pilot and private results are excluded.
-- Compare only identical evaluation settings, including both Docker image IDs.
+- Compare only identical panel sizes and settings, including both Docker image IDs.
   Rebuilding the images on unrelated runners can start a separate panel.
   Use the same retained images for continuous comparisons. Each panel has its
   own baseline and record sequence.

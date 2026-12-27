@@ -14,25 +14,41 @@ def _text(value):
     return escape(str(value))
 
 
-def _version(index, row):
-    kind = row["kind"]
-    label = _LABELS[kind]
+def evaluations(row):
+    """Older exports stored a single measurement directly on the revision."""
+    if "evaluations" in row:
+        return row["evaluations"]
+    return [row] if row["score"] is not None else []
+
+
+def _label(row):
+    label = _LABELS[row["kind"]]
     if row["number"] is not None:
         label += f' #{int(row["number"])}'
+    return label
+
+
+def _metrics(result, show_label):
+    label = f'<b>{_label(result)}</b>' if show_label else ""
+    delta = "" if result["delta"] is None else f'<span>{result["delta"]:+.6f} vs prior best</span>'
+    return (f'<div class="metrics">{label}<strong>{result["score"]:.6f}</strong>{delta}'
+            f'<span>{result["valid_rate"]:.1%} valid</span>'
+            f'<code>{_text(result["panel"])}</code></div>')
+
+
+def _version(index, row):
+    results = evaluations(row)
+    kinds = " ".join(dict.fromkeys(result["kind"] for result in results)) or "unscored"
+    label = _label(row) if len(results) < 2 else f"{len(results)} panels"
     credits = ", ".join(map(_text, row["contributors"]))
     prs = " ".join(f"PR #{int(pr)}" for pr in row["prs"])
     parents = " ".join(map(_text, row["parents"])) or "None"
     changes = "".join(
         f'<span><b>{key.title()}</b> {_text(", ".join(row["rules"][key]))}</span>'
         for key in ("added", "modified", "removed") if row["rules"][key])
-    metrics = ""
-    if row["score"] is not None:
-        delta = "" if row["delta"] is None else f'<span>{row["delta"]:+.6f} vs prior best</span>'
-        metrics = (f'<div class="metrics"><strong>{row["score"]:.6f}</strong>{delta}'
-                   f'<span>{row["valid_rate"]:.1%} valid</span>'
-                   f'<code>{_text(row["panel"])}</code></div>')
+    metrics = "".join(_metrics(item, len(results) > 1) for item in results)
     return f"""
-<article id="v{index}" data-kind="{kind}">
+<article id="v{index}" data-kind="{_text(kinds)}">
   <div class="row">
     <div>
       <div class="meta"><b class="tag">{label}</b> {_text(row["date"][:10])}
@@ -89,8 +105,8 @@ def render(history: dict) -> str:
     rows = history["versions"]
     groups = {}
     for row in rows:
-        if row["score"] is not None:
-            groups.setdefault(row["panel"], []).append(row)
+        for result in evaluations(row):
+            groups.setdefault(result["panel"], []).append({**result, "commit": row["commit"]})
     panels = "".join(_panel(name, entries) for name, entries in groups.items())
     choices = "".join(f'<option>{_text(name)}</option>' for name in groups)
     versions = "".join(_version(i, rows[i]) for i in reversed(range(len(rows))))
@@ -131,14 +147,14 @@ panel.addEventListener('change', selectChart);
 selectChart();
 const search = one('#query'), kind = one('#kind');
 const entries = Array.from(document.querySelectorAll('article'), element => ({
-  element, key: element.textContent.toLowerCase(), type: element.dataset.kind
+  element, key: element.textContent.toLowerCase(), types: element.dataset.kind.split(' ')
 }));
 function filter() {
   const words = search.value.trim().toLowerCase().split(/\s+/);
   let count = 0;
-  for (const {element, key, type} of entries) {
-    const eligible = kind.value === 'records' ? ['record','baseline'].includes(type)
-                                             : !kind.value || type === kind.value;
+  for (const {element, key, types} of entries) {
+    const eligible = kind.value === 'records' ? types.includes('record') || types.includes('baseline')
+                                             : !kind.value || types.includes(kind.value);
     element.hidden = !eligible || !words.every(word => key.includes(word));
     if (!element.hidden) count++;
   }
@@ -165,7 +181,7 @@ h2{font-size:1.15rem}h3{font-size:1rem;margin:6px 0 2px}
 p,.meta,.changes,details,#count,.metrics{color:#4c6268;font-size:.88rem}
 .row,.filters,.changes{display:flex;gap:8px 18px;align-items:center;flex-wrap:wrap}
 .row{justify-content:space-between}
-.row>div:first-child{flex:1;min-width:0}
+.row>div:first-child{flex:1;min-width:min(240px,100%)}
 .panel,article{background:white;border:1px solid #d5e0de;border-radius:12px;padding:18px 22px}
 .panel{margin:12px 0 30px}.panel p,svg{margin-top:12px}
 strong{font-size:1.18rem;letter-spacing:-.02em;color:#00705c}
@@ -178,8 +194,8 @@ article{margin:12px 0;padding-left:20px;border-left:4px solid #b3c5c7}
 .meta,.metrics{font-variant-numeric:tabular-nums}
 .metrics{display:grid;text-align:right}
 .tag{margin-right:8px;color:#285067}
-[data-kind=record],[data-kind=baseline]{border-left-color:#00705c}
-[data-kind=record] .tag,[data-kind=baseline] .tag,summary{color:#00705c}
+[data-kind~=record],[data-kind~=baseline]{border-left-color:#00705c}
+[data-kind~=record] .tag,[data-kind~=baseline] .tag,summary{color:#00705c}
 .changes{border-top:1px solid #e6eeed;padding:10px 0 4px;margin-top:12px}
 summary{cursor:pointer}
 @media(max-width:560px){

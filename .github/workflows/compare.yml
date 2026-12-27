@@ -1,60 +1,90 @@
 name: hack-af · Compare public predictions
+run-name: ${{ github.event.pull_request.title || format('{0} public evaluation for PR {1}', inputs.tier, inputs.pr_number) }}
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open pull request targeting main
+        required: true
+        type: string
+      tier:
+        description: Public development panel
+        required: true
+        type: choice
+        default: extended
+        options:
+          - extended
+          - full
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
-  group: hack-af-public-pr-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: hack-af-public-pr-${{ github.event.pull_request.number || inputs.pr_number }}-${{ inputs.tier || 'quick' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   compare:
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     name: Public paired evaluation
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 80 || inputs.tier == 'extended' && 150 || 350 }}
+    env:
+      BASE: ${{ github.event.pull_request.base.sha || github.sha }}
+      PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+      TIER: ${{ github.event_name == 'pull_request' && 'quick' || inputs.tier }}
     steps:
       - name: Check out the trusted evaluator at the base commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ env.BASE }}
           path: trusted
           persist-credentials: false
+      - name: Resolve the requested PR using the dispatched main revision
+        if: github.event_name == 'workflow_dispatch'
+        id: manual
+        working-directory: trusted
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB tools/workflow_pr.py >> "$GITHUB_OUTPUT"
       - name: Fetch the proposed merge and both parents for Git object reads
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ github.event_name == 'pull_request' && github.sha || steps.manual.outputs.ref }}
           path: proposed
           fetch-depth: 0
           persist-credentials: false
       - name: Check the merge and the public scoring kit
         working-directory: trusted
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || steps.manual.outputs.head }}
+          MERGE_SHA: ${{ github.event_name == 'pull_request' && github.sha || steps.manual.outputs.merge }}
         run: |
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test "$(git -C ../proposed rev-parse HEAD)" = "$MERGE_SHA"
           make kit test
           python3 -IB tools/compare.py --repo ../proposed --check-only \
-            --base "$BASE" --candidate "$GITHUB_SHA" --require-head "$HEAD_SHA" --out build/review
+            --base "$BASE" --candidate "$MERGE_SHA" --require-head "$HEAD_SHA" --out build/review
+          printf 'HEAD_SHA=%s\nMERGE_SHA=%s\n' "$HEAD_SHA" "$MERGE_SHA" >> "$GITHUB_ENV"
       - name: Verify integrated rule history and unchanged earlier records
         working-directory: trusted
         run: |
           python3 -IB tools/history.py --repo ../proposed build \
-            --tip "$GITHUB_SHA" --out build/proposed-history
+            --tip "$MERGE_SHA" --out build/proposed-history
       - name: Build only the base runner and scorer
         working-directory: trusted
         run: make images
-      - name: Run the same 12 development cases on both revisions
+      - name: Compare both revisions on the same ${{ env.TIER }} panel
         working-directory: trusted
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          LIMIT: ${{ github.event_name == 'pull_request' && 12 || steps.manual.outputs.limit }}
         run: |
           python3 -IB tools/compare.py --repo ../proposed --base "$BASE" \
-            --candidate "$GITHUB_SHA" --require-head "$HEAD_SHA" --limit 12 --out build/pr
+            --candidate "$MERGE_SHA" --require-head "$HEAD_SHA" --limit "$LIMIT" --out build/pr
       - name: Display the paired results
         if: ${{ !cancelled() && hashFiles('trusted/build/pr/comparison.md') != '' }}
         run: cat trusted/build/pr/comparison.md >> "$GITHUB_STEP_SUMMARY"
@@ -62,7 +92,7 @@ jobs:
         if: ${{ !cancelled() && hashFiles('trusted/build/pr/comparison.json') != '' }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: hack-af-public-pr-${{ github.event.pull_request.number }}-${{ github.sha }}
+          name: hack-af-public-pr-${{ env.PR_NUMBER }}-${{ env.TIER }}-${{ env.MERGE_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             trusted/build/pr/comparison.json
             trusted/build/pr/comparison.md

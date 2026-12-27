@@ -78,6 +78,14 @@ class MergeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not match"):
             compare.prepare(self.repo, self.base, merge, self.root / "bad", self.base)
 
+    def test_reject_old_merge_even_if_pr_head_is_unchanged(self):
+        head, old_merge = self.merge()
+        self.git("checkout", "-qb", "new-main", self.base)
+        (self.repo / "maintenance.md").write_text("Unrelated change on main")
+        new_base = self.save("Advance the base without changing the PR head")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            compare.prepare(self.repo, new_base, old_merge, self.root / "stale", head)
+
     def test_committed_sources_only(self):
         (self.repo / "test.md").write_text("explanation")
         tip = self.save("Documentation outside predictor")

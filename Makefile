@@ -1,15 +1,17 @@
 PYTHON ?= python3
 BASE ?= main
 CANDIDATE ?= HEAD
-LIMIT ?= 12
-OUT ?= build/comparison
+TIER ?=
+LIMIT ?=
+PANEL_ARGS = $(if $(TIER),--tier "$$TIER") $(if $(LIMIT),--limit "$$LIMIT")
+OUT ?= build/comparison$(if $(TIER),-$(TIER))
 ZIP ?= build/submission.zip
 HISTORY_OUT ?= build/history
 SIDE ?= candidate
 export HISTORY_OUT REVISION REPORT SIDE
 RUNNER ?= hack-af-runner:rc1
 SCORER ?= hack-af-scorer:rc1
-export BASE CANDIDATE LIMIT OUT ZIP RUNNER SCORER
+export BASE CANDIDATE TIER LIMIT OUT ZIP RUNNER SCORER
 export PYTHONDONTWRITEBYTECODE = 1
 
 .PHONY: check test kit data images setup compare review package verify-v0 history record
@@ -40,7 +42,7 @@ review:
 	$(PYTHON) -IB tools/compare.py --check-only --base "$$BASE" --candidate "$$CANDIDATE" --out "$$OUT"
 
 compare: kit
-	$(PYTHON) -IB tools/compare.py --base "$$BASE" --candidate "$$CANDIDATE" --limit "$$LIMIT" \
+	$(PYTHON) -IB tools/compare.py --base "$$BASE" --candidate "$$CANDIDATE" $(PANEL_ARGS) \
 	  --out "$$OUT" --runner-image "$$RUNNER" --scorer-image "$$SCORER"
 
 package: check

@@ -16,7 +16,7 @@ sys.path[:0] = [str(KIT), str(ROOT)]
 import install_dev
 from evaluator import contest, package, public
 from evaluator.cases import digest
-from tools import paired, revisions, rules
+from tools import paired, revisions, rules, tiers
 
 SIDES = ("base", "candidate")
 SEED = 42
@@ -64,9 +64,9 @@ def grade(plan, temp, out, limit, runner, scorer):
     expected = {"split": "development", "dataset_version": meta["version"],
                 "index_sha256": install_dev.INDEX, "runner_image": runner, "scorer_image": scorer,
                 "seed": SEED, "timeout_sec": TIMEOUT, "evaluator_version": "0.1.0"}
-    if (result["settings"] != expected or
-            {row["id"]: row["length"] for row in result["cases"]} !=
-            {case.id: len(case.sequence) for case in cases} or
+    if (result["settings"] != expected or result["total_cases"] != limit or
+            [(row["id"], row["length"]) for row in result["cases"]] !=
+            [(case.id, len(case.sequence)) for case in cases] or
             any(result[k]["submission_sha256"] != plan["sources"][k]["submission_sha256"]
                 for k in SIDES)):
         raise ValueError("Evidence does not match the frozen inputs")
@@ -82,7 +82,11 @@ def summary(data):
     for change, ids in data["rules"].items():
         lines.append(f"- {change.title()} rules  " + (", ".join(ids) or "none"))
     if "scores" in data:
-        lines.extend(["", paired.markdown(data["scores"])])
+        lines.extend(["", f"Public tier **{data['tier']}** · {data['scores']['total_cases']} cases "
+                      "in ID order · candidate minus base", "",
+                      paired.markdown(data["scores"])])
+        if details := tiers.markdown(data["breakdown"]):
+            lines.append(details)
         if data["review_required"]:
             lines.append("**Check failed.** Review lost validity or a run with no valid outputs.")
         else:
@@ -93,7 +97,7 @@ def summary(data):
 
 
 def run(args):
-    if not 1 <= args.limit <= 1000:
+    if not 1 <= args.limit <= tiers.SIZES["full"]:
         raise ValueError("Choose between 1 and 1,000 development cases")
     if args.out.exists() or args.out.is_symlink():
         raise ValueError("Choose a new output directory")
@@ -105,6 +109,8 @@ def run(args):
         if not args.check_only:
             result = grade(data, temp, args.out, args.limit,
                            image_id(args.runner_image), image_id(args.scorer_image))
+            data["tier"] = tiers.name_for_count(args.limit)
+            data["breakdown"] = tiers.breakdown(result["cases"])
             data["scores"] = result
             data["review_required"] = bool(result["regressions"] or
                                            any(result[k]["successful_cases"] == 0 for k in SIDES))
@@ -121,12 +127,17 @@ def main():
     parser.add_argument("--base", required=True)
     parser.add_argument("--candidate", default="HEAD")
     parser.add_argument("--require-head", help="Verify the exact two parents of a GitHub PR merge")
-    parser.add_argument("--limit", type=int, default=12, help="First N public cases by ID")
+    size = parser.add_mutually_exclusive_group()
+    size.add_argument("--tier", choices=tiers.SIZES, default="quick",
+                      help="Public panel in ID order (default: quick)")
+    size.add_argument("--limit", type=int, help="First N public cases by ID, for local experiments")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--check-only", action="store_true")
     parser.add_argument("--runner-image", default="hack-af-runner:rc1")
     parser.add_argument("--scorer-image", default="hack-af-scorer:rc1")
     args = parser.parse_args()
+    if args.limit is None:
+        args.limit = tiers.SIZES[args.tier]
     try:
         return run(args)
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:

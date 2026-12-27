@@ -11,10 +11,10 @@ import statistics
 import tarfile
 from tempfile import TemporaryDirectory
 
-from tools import compare, paired, revisions, rules
+from tools import compare, paired, revisions, rules, tiers
 
-PANEL_SIZE = 12
-MAX_RECEIPT = 64 * 1024
+PANEL_SIZE = tiers.SIZES["quick"]
+MAX_RECEIPT = 256 * 1024
 HASH = r"[0-9a-f]{64}"
 OID = r"(?:[0-9a-f]{40}|[0-9a-f]{64})"
 DIGESTS = ("submission_sha256", "archive_sha256", "catalog_sha256")
@@ -30,9 +30,10 @@ def fingerprint(data):
     return hashlib.sha256(raw).hexdigest()
 
 
-@lru_cache(maxsize=1)
-def panel():
+@lru_cache(maxsize=len(tiers.SIZES) + 1)
+def panel(size=PANEL_SIZE):
     """Verify the exact public IDs and lengths without installing the structures."""
+    _require(type(size) is int and size in tiers.SIZES.values(), "Unknown public panel size")
     pins = compare.install_dev
     required = {"index.sqlite": pins.INDEX, "metadata.json": pins.META}
     contents = {}
@@ -56,7 +57,8 @@ def panel():
     with closing(sqlite3.connect(":memory:")) as db:
         db.deserialize(contents["index.sqlite"])
         rows = db.execute("SELECT id, length(sequence) FROM cases ORDER BY id LIMIT ?",
-                          (PANEL_SIZE,)).fetchall()
+                          (size,)).fetchall()
+    _require(len(rows) == size, "Incomplete public panel")
     return meta["version"], rows
 
 
@@ -73,15 +75,16 @@ def inspect(repo: Path, oid: str):
 
 
 def _metrics(settings, rows):
-    version, expected = panel()
+    _require(isinstance(rows, list) and len(rows) in tiers.SIZES.values(),
+             "Unsupported public panel size")
+    version, expected = panel(len(rows))
     _require(isinstance(settings, dict) and settings == paired._settings(settings)
              and settings["dataset_version"] == version
              and settings["index_sha256"] == compare.install_dev.INDEX
              and settings["evaluator_version"] == "0.1.0"
              and settings["seed"] == compare.SEED and settings["timeout_sec"] == compare.TIMEOUT,
              "Unexpected evaluator settings or public development snapshot")
-    _require(isinstance(rows, list) and len(rows) == len(expected) == PANEL_SIZE,
-             "Record history requires the fixed 12-case development panel")
+    _require(len(rows) == len(expected), "Wrong public panel size")
     scores = []
     valid = 0
     for row, (name, length) in zip(rows, expected):
@@ -130,8 +133,13 @@ def from_comparison(path: Path, side, oid, parents, hashes):
         _require(data["mode"] == "development" and side in compare.SIDES,
                  "Expected a scored public comparison")
         scores = data["scores"]
-        _require(type(scores["total_cases"]) is int and scores["total_cases"] == PANEL_SIZE,
-                 "Expected the 12-case public panel")
+        count = scores["total_cases"]
+        _require(type(count) is int and count in tiers.SIZES.values()
+                 and isinstance(scores["cases"], list) and len(scores["cases"]) == count,
+                 "Expected a complete standard public panel")
+        # Older comparison reports only identified the panel by its rows.
+        _require("tier" not in data or data["tier"] == tiers.name_for_count(count),
+                 "Declared tier does not match the public panel")
         selected = data["sources"][side]
         base = data["sources"]["base"]["commit"]
         rows = [[r["id"], r["length"], r[side + "_status"], r[side + "_score"]]

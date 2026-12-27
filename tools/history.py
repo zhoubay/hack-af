@@ -12,9 +12,12 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import evidence, lineage, paired, revisions, rules, timeline
+from tools import evidence, lineage, paired, revisions, rules, tiers, timeline
 
 LEDGER = Path("records/evidence")
+# Keep the original 12-case filenames and use one canonical path per size.
+SUFFIX = {size: "" if tier == "quick" else f".{size}" for tier, size in tiers.SIZES.items()}
+SIZE_FOR_SUFFIX = {suffix: size for size, suffix in SUFFIX.items()}
 
 
 def _encoded(data):
@@ -33,12 +36,14 @@ def record(repo: Path, report: Path, revision: str, side: str):
     if folder.resolve() != repo.resolve() / LEDGER:
         raise ValueError("The evidence directory cannot be a symlink")
     folder.mkdir(exist_ok=True, parents=True)
-    name = folder / (oid + ".json")
+    name = folder / (oid + SUFFIX[len(receipt["cases"])] + ".json")
     raw = _encoded(receipt).encode()
+    if len(raw) > evidence.MAX_RECEIPT:
+        raise ValueError("Evidence exceeds the receipt size limit")
     if name.is_file() and not name.is_symlink() and name.read_bytes() == raw:
         return name, False
     if name.exists() or name.is_symlink():
-        raise ValueError("A different result is already recorded for this revision")
+        raise ValueError("A different result is already recorded for this revision and tier")
     with TemporaryDirectory(dir=folder) as tmp:
         staged = Path(tmp) / "receipt"
         staged.write_bytes(raw)
@@ -66,31 +71,37 @@ def _entries(repo, oid):
             continue
         meta, path = entry.split(b"\t", 1)
         mode, kind, blob, size = meta.split()
-        match = re.fullmatch(r"records/evidence/(" + evidence.OID + r")\.json", path.decode("ascii"))
-        if not match or mode != b"100644" or kind != b"blob" or int(size) > evidence.MAX_RECEIPT:
-            raise ValueError("Expected regular, bounded evidence JSON named by full revision")
-        entries[match[1]] = blob.decode("ascii")
+        match = re.fullmatch(r"records/evidence/(" + evidence.OID + r")(\.[0-9]+)?\.json",
+                             path.decode("ascii"))
+        if (not match or (match[2] or "") not in SIZE_FOR_SUFFIX
+                or mode != b"100644" or kind != b"blob" or int(size) > evidence.MAX_RECEIPT):
+            raise ValueError("Expected regular, bounded evidence JSON named by revision and tier")
+        entries[match[1], SIZE_FOR_SUFFIX[match[2] or ""]] = blob.decode("ascii")
     return entries
 
 
-def _classify(row, receipt, panels):
+def _classify(row, receipt, size, panels):
     metrics = evidence.validate(receipt, row["commit"], row["parents"],
                                 {k: row[k] for k in evidence.DIGESTS})
+    if len(receipt["cases"]) != size:
+        raise ValueError("Receipt filename does not match the measured panel")
     settings = receipt["settings"]
-    key = f"dev{evidence.PANEL_SIZE}-" + evidence.fingerprint(settings)[:12]
+    key = f"dev{size}-" + evidence.fingerprint(settings)[:12]
     track = panels.setdefault(key, {"settings": settings, "best": None, "records": []})
     if track["settings"] != settings:
         raise ValueError("Configuration key collision")
-    row.update(metrics, panel=key, kind="evaluated", measured_commit=receipt["measured_commit"],
-               receipt_sha256=receipt["receipt_sha256"])
+    result = {**metrics, "panel": key, "tier": tiers.name_for_count(size), "total_cases": size,
+              "kind": "evaluated", "number": None, "delta": None,
+              "measured_commit": receipt["measured_commit"], "receipt_sha256": receipt["receipt_sha256"]}
     old = track["best"]
     if old is not None:
-        row["delta"] = row["score"] - old
-    if row["valid_rate"] == 1 and (old is None or row["score"] > old + 1e-12):
-        row["kind"] = "baseline" if old is None else "record"
-        row["number"] = len(track["records"])
+        result["delta"] = result["score"] - old
+    if result["valid_rate"] == 1 and (old is None or result["score"] > old + 1e-12):
+        result["kind"] = "baseline" if old is None else "record"
+        result["number"] = len(track["records"])
         track["records"].append(row["commit"])
-        track["best"] = row["score"]
+        track["best"] = result["score"]
+    return result
 
 
 def build(repo: Path, tip="HEAD"):
@@ -103,7 +114,7 @@ def build(repo: Path, tip="HEAD"):
             current = _entries(repo, oid)
             if any(current.get(key) != value for key, value in known.items()):
                 raise ValueError("Committed evidence cannot be replaced or removed")
-            if not current.keys() <= rows.keys():
+            if any(rev not in rows for rev, _ in current):
                 raise ValueError("Evidence must reference an earlier first-parent revision")
             known, previous = current, ledger
         if inputs not in cache:
@@ -116,9 +127,15 @@ def build(repo: Path, tip="HEAD"):
         catalog = updated
     panels = {}
     for oid, row in rows.items():
-        if oid in known:
-            receipt = paired._json(revisions._git(repo, "cat-file", "blob", known[oid]).decode())
-            _classify(row, receipt, panels)
+        row["evaluations"] = []
+        for size in sorted(SUFFIX):
+            blob = known.get((oid, size))
+            if blob is not None:
+                receipt = paired._json(revisions._git(repo, "cat-file", "blob", blob).decode())
+                row["evaluations"].append(_classify(row, receipt, size, panels))
+        if row["evaluations"]:
+            # Legacy readers see the first available size, quick first.
+            row.update(row["evaluations"][0])
     return {"format": 1, "panels": panels, "versions": list(rows.values())}
 
 
@@ -135,12 +152,13 @@ def markdown(history):
              "| Panel | Record | Commit | Mean fixed TM | Δ vs previous best | Contributors |",
              "| --- | ---: | --- | ---: | ---: | --- |"]
     for row in history["versions"]:
-        if row["number"] is None:
-            continue
-        delta = "—" if row["delta"] is None else f"{row['delta']:+.6f}"
         people = _escape(", ".join(row["contributors"]))
-        lines.append(f"| {row['panel']} | {row['number']} | `{row['commit'][:12]}` | "
-                     f"{row['score']:.6f} | {delta} | {people} |")
+        for result in timeline.evaluations(row):
+            if result["number"] is None:
+                continue
+            delta = "—" if result["delta"] is None else f"{result['delta']:+.6f}"
+            lines.append(f"| {result['panel']} | {result['number']} | `{row['commit'][:12]}` | "
+                         f"{result['score']:.6f} | {delta} | {people} |")
     lines += ["", "## All integrated revisions", "",
               "Rule changes use + for new, ~ for modified and − for removed.", "",
               "| Date | Commit | Contribution | Authors | PRs | Rules | Result |",
@@ -151,8 +169,9 @@ def markdown(history):
                    for key in row["rules"][category]]
         people = _escape(", ".join(row["contributors"]))
         prs = ", ".join(f"#{pr}" for pr in row["prs"]) or "—"
-        score = "Unscored" if row["score"] is None else (
-            f"{row['score']:.6f} · {row['valid_rate']:.1%} valid · {row['panel']}")
+        score = "<br>".join(
+            f"{item['score']:.6f} · {item['valid_rate']:.1%} valid · {item['panel']}"
+            for item in timeline.evaluations(row)) or "Unscored"
         lines.append(f"| {row['date'][:10]} | `{row['commit'][:12]}` | {_escape(row['subject'])} "
                      f"| {people} | {prs} | {', '.join(changes) or '—'} | {score} |")
     return "\n".join(lines) + "\n"

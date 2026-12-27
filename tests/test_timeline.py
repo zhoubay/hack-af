@@ -49,6 +49,25 @@ class TimelineTests(TestCase):
         page = render({"versions": [version(kind="evaluated")]})
         self.assertIn("No record yet", page)
 
+    def test_multiple_panels_share_one_credit_and_keep_independent_trends(self):
+        first = version()
+        second = version(1, "evaluated", score=.17)
+        first["evaluations"] = [version(), version(panel="dev100-b", score=.24)]
+        second["evaluations"] = [version(1, "evaluated", score=.17),
+                                 version(1, "record", "dev100-b", .25)]
+        page = render({"versions": [first, second]})
+        self.assertEqual(page.count("<article "), 2)
+        self.assertEqual(page.count("A. Author"), 2)
+        self.assertIn("2 commits · 0 unscored · 2 development panels", page)
+        self.assertEqual(page.count("<polyline"), 2)
+        self.assertEqual(page.count("<circle "), 4)
+        self.assertIn("0.180000</strong> best", page)
+        self.assertIn("0.250000</strong> best", page)
+        self.assertIn('data-kind="evaluated record"', page)
+        self.assertIn("Record #1", page)
+        self.assertIn("0.170000", page)
+        self.assertIn("0.240000", page)
+
     def test_untrusted_text_is_inert_and_script_hash_is_valid(self):
         value = """</option></script><script>alert("x")</script><img src=x>"""
         row = version(panel=value)

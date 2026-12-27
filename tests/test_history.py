@@ -22,6 +22,15 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(len(cases), 12)
         self.assertEqual(cases, sorted(cases))
         self.assertEqual([size for _, size in cases[:3]], [243, 192, 203])
+        with patch.object(evidence.compare.install_dev, "install", side_effect=AssertionError):
+            _, extended = evidence.panel(100)
+            _, full = evidence.panel(1000)
+        self.assertEqual((len(extended), len(full)), (100, 1000))
+        self.assertEqual(extended[:12], cases)
+        self.assertEqual(full[:100], extended)
+        self.assertEqual(full, sorted(set(full)))
+        with self.assertRaises(ValueError):
+            evidence.panel(72)
 
 
 class HistoryTests(unittest.TestCase):
@@ -43,8 +52,8 @@ class HistoryTests(unittest.TestCase):
             "id": "R001", "name": "fixture", "when": "always", "basis": "manual",
             "limits": "test", "depends_on": [], "code": {"predict.py": ["X"]}}]}))
         self.initial = self.save("Initial fixture")
-        self.cases = [(str(i).zfill(3), 70) for i in range(12)]
-        mock = patch.object(evidence, "panel", return_value=("demo", self.cases))
+        self.cases = [(f"{i:064x}", 70) for i in range(1000)]
+        mock = patch.object(evidence, "panel", side_effect=lambda n: ("demo", self.cases[:n]))
         mock.start()
         self.addCleanup(mock.stop)
         self.file = self.root / "comparison.json"
@@ -60,10 +69,11 @@ class HistoryTests(unittest.TestCase):
         self.git("commit", "-qm", title)
         return self.git("rev-parse", "HEAD")
 
-    def comparison(self, oid, score, *, image="a", failure=False):
+    def comparison(self, oid, score, *, image="a", failure=False, size=12):
         source, _ = evidence.inspect(self.repo, oid)
         parents = revisions.parents(self.repo, oid)
         side = "candidate" if parents else "base"
+        valid = size - int(failure)
         data = {
             "mode": "development",
             "candidate_parents": parents,
@@ -74,13 +84,13 @@ class HistoryTests(unittest.TestCase):
                              "dataset_version": "demo", "evaluator_version": "0.1.0", "seed": 42,
                              "timeout_sec": 120, "runner_image": "sha256:" + image * 64,
                              "scorer_image": "sha256:" + "1" * 64},
-                "total_cases": 12,
-                side: {"reward": score * (11 if failure else 12) / 12,
-                       "valid_rate": (11 if failure else 12) / 12,
+                "total_cases": size,
+                side: {"reward": score * valid / size,
+                       "valid_rate": valid / size,
                        "submission_sha256": source["submission_sha256"],
-                       "successful_cases": 11 if failure else 12},
+                       "successful_cases": valid},
                 "cases": [{"id": key, "length": length, side + "_score": score,
-                           side + "_status": "ok"} for key, length in self.cases],
+                           side + "_status": "ok"} for key, length in self.cases[:size]],
             },
             "note": "never publish internal notes",
         }
@@ -141,6 +151,89 @@ class HistoryTests(unittest.TestCase):
                 self.save("Alter previous result")
                 with self.assertRaisesRegex(ValueError, "cannot be replaced"):
                     history.build(self.repo)
+
+    def test_independent_tiers_on_the_same_revision(self):
+        first = self.initial
+        legacy, _ = self.attach(first, .75)
+        self.assertEqual(legacy.name, f"{first}.json")
+        self.save("Commit existing quick receipt")
+        full, created = self.attach(first, .25, size=1000)
+        self.assertTrue(created)
+        self.assertEqual(full.name, f"{first}.1000.json")
+        self.assertGreater(full.stat().st_size, 64 * 1024)
+        self.assertEqual(self.attach(first, .25, size=1000), (full, False))
+        with self.assertRaisesRegex(ValueError, "already recorded"):
+            self.attach(first, .5, size=1000)
+        extended, _ = self.attach(first, .5, size=100)
+        self.assertEqual(extended.name, f"{first}.100.json")
+        self.source.write_text("X = 2\n")
+        second = self.save("Reviewed change (#2)")
+        self.attach(second, .375, size=1000)
+        self.attach(second, .5, size=100)
+        self.attach(second, .5)
+        self.save("Record three new comparisons")
+        data = history.build(self.repo)
+        self.assertEqual(len(data["panels"]), 3)
+        self.assertEqual(len(data["versions"]), 4)
+        row = data["versions"][2]
+        results = row["evaluations"]
+        self.assertEqual(row["score"], .5)
+        self.assertEqual([r["tier"] for r in results], ["quick", "extended", "full"])
+        self.assertEqual([r["total_cases"] for r in results], [12, 100, 1000])
+        self.assertEqual([r["delta"] for r in results], [-.25, 0, .125])
+        self.assertEqual([r["kind"] for r in results], ["evaluated", "evaluated", "record"])
+        self.assertEqual([r["number"] for r in results], [None, None, 1])
+        self.assertEqual(data["panels"][results[2]["panel"]]["records"], [first, second])
+        rendered = history.markdown(data)
+        self.assertEqual(rendered.count("Reviewed change"), 1)
+        for result in results:
+            self.assertIn(result["panel"], rendered)
+        full.unlink()
+        self.save("Try dropping just the full panel")
+        with self.assertRaisesRegex(ValueError, "cannot be replaced"):
+            history.build(self.repo)
+
+    def test_reject_panel_alias(self):
+        path, _ = self.attach(self.initial, .5)
+        alias = path.with_suffix(".12.json")
+        alias.write_bytes(path.read_bytes())
+        self.save("Attempt duplicate receipt for the same panel")
+        with self.assertRaisesRegex(ValueError, "revision and tier"):
+            history.build(self.repo)
+
+    def test_reject_mislabeled_receipt(self):
+        path, _ = self.attach(self.initial, .5)
+        path.rename(path.with_suffix(".100.json"))
+        self.save("Attempt to relabel quick as extended")
+        with self.assertRaisesRegex(ValueError, "filename"):
+            history.build(self.repo)
+
+    def test_reject_mislabeled_or_truncated_comparisons(self):
+        data, side = self.comparison(self.initial, .5, size=100)
+        data["tier"] = "extended"
+        hashes = {key: data["sources"][side][key] for key in evidence.DIGESTS}
+        self.file.write_text(json.dumps(data))
+        receipt = evidence.from_comparison(self.file, side, self.initial, [], hashes)
+        self.assertEqual(len(receipt["cases"]), 100)
+        for label, value in [
+            (("tier",), "quick"), (("tier",), "full"), (("tier",), None),
+            (("scores", "total_cases"), 12), (("scores", "total_cases"), 100.0),
+            (("scores", "cases"), data["scores"]["cases"][:-1]),
+            (("scores", "cases", -1, "id"), self.cases[100][0]),
+            (("scores", "cases", -1, "id"), self.cases[0][0]),
+            (("scores", "cases", -1, "length"), 71),
+        ]:
+            with self.subTest(label=label):
+                altered = deepcopy(data)
+                part = altered
+                for key in label[:-1]:
+                    part = part[key]
+                part[label[-1]] = value
+                self.file.write_text(json.dumps(altered))
+                with self.assertRaises(ValueError):
+                    evidence.from_comparison(self.file, side, self.initial, [], hashes)
+        with self.assertRaisesRegex(ValueError, "complete standard public panel"):
+            self.attach(self.initial, .25, size=72)
 
     def test_only_ancestors_can_be_recorded(self):
         self.git("checkout", "-qb", "other")

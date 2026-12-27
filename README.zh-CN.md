@@ -12,7 +12,7 @@ V0 原始导入提交在 12 条开发样例上均有效，均分 **0.180917**。
 
 ## 第一次接手
 
-在可信的 Linux amd64 工作副本中使用 Git、GNU Make、Python 3.11 或更新版本。核验 V0 时，Python 的 SQLite 需要支持 `deserialize`。
+在可信的 Linux amd64 工作副本中使用 Git、GNU Make、Python 3.11 或更新版本。核验 V0 和开发成绩时，Python 的 SQLite 需要支持 `deserialize`。
 
 ```bash
 make check test
@@ -44,13 +44,23 @@ git worktree remove ../hack-af-v0
 
 ```bash
 make setup
-make compare BASE=main CANDIDATE=HEAD LIMIT=12 OUT=build/run-01
-cat build/run-01/comparison.md
+make compare BASE=main CANDIDATE=HEAD TIER=quick
+cat build/comparison-quick/comparison.md
 make package ZIP=build/my-rule.zip
 ```
 
 每次指定新目录或新 ZIP 文件。对比读取 Git 对象，打包读取工作区中的 `submission/`。核对打包回执的源码指纹与报告一致。首次打包前可用 `git status --short` 检查未提交改动。
 
-PR 默认用同一批 12 条公开开发样例对比主分支与拟合并结果，按样例 ID 配对，固定种子 42。查看分差、有效率、耗时和逐题变化。已有效的样例变为无效，或任一版本全无有效输出时，对比检查失败。分数下降由维护者结合改动目的复核。首次演练中的 0.1878 来自另一批 20 条开发留出样本，不能直接和这里的均分比较。
+| 档位 | 每个版本的样本数 | 建议用途 | GitHub 触发方式 |
+| --- | ---: | --- | --- |
+| `quick` | 12 | 快速反馈，检查基本有效性 | 面向 main 的 PR 自动运行 |
+| `extended` | 100 | 合并前检查后续 88 条能否复现提分 | 手动 |
+| `full` | 1,000 | 里程碑版本的完整开发集对比 | 手动 |
+
+本机可将 `TIER` 改为 `extended` 或 `full`，默认输出到 `build/comparison-extended` 或 `build/comparison-full`。重跑时用 `OUT` 指定新的目录。不传档位仍按 12 条评测，写到 `build/comparison`。也可单独使用 `LIMIT` 选择 1 至 1,000 条样本，不能与 `TIER` 同时指定。只有三个标准规模可登记成绩，各档独立计算纪录。
+
+三档使用同一公开索引，按样本 ID 升序取前 N 条，种子固定为 42。完整评测只需在两个版本上各跑 1,000 次。报告同时列出前 12、前 100、全部 1,000 条的累计结果，以及第 13–100、101–1,000 条的单独表现。累计结果包含前档样本，不能相加。不同区段的分差方向相反时，报告会提示复核。新增无效样本或任一版本全无有效输出仍会让检查失败。首次演练中的 0.1878 来自另一批 20 条开发留出样本，不能直接比较。
+
+维护者可在 GitHub 的 **Actions → hack-af · Compare public predictions → Run workflow** 选择 `main`，填写开放中的 PR 编号，选择 `extended` 或 `full`。工作流合入主分支后才能使用此入口。评审时核对报告中的提交号，若目标分支或 PR 已更新，按新版本重跑。详见[运行和复核步骤](CONTRIBUTING.md#request-a-larger-comparison)。
 
 仅对正式冻结的里程碑另行盲评。社区 PR 不接触正式题、不自动报名、不写入 Harbor。请在对外发布前核对[授权范围](LICENSE.md)和[贡献指南](CONTRIBUTING.md)。

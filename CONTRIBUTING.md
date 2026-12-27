@@ -53,6 +53,37 @@ table provenance, individual regressions, timing variability and tests. Accept
 maintenance changes on their own merits. A higher mean by itself does not
 qualify a record. A lower mean is a reason to investigate trade-offs.
 
+## Request a larger comparison
+
+Every PR targeting `main` gets the quick comparison. For a rule change, we
+recommend checking the extended panel before accepting a performance claim.
+Use the full development set for milestones. A quick gain can disappear on
+the next 88 or 900 examples. Each dispatch runs both versions from scratch.
+
+1. Open **Actions → hack-af · Compare public predictions → Run workflow**.
+   Select `main`, enter the open PR number under `pr_number`, then choose
+   `extended` or `full` under `tier`. GitHub enables [manual runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+   once the workflow is on the default branch.
+2. Check the base and proposed merge commits in the summary. The manual job
+   checks the live `main` branch against the dispatched commit. An older PR
+   can report an earlier base. The actual merge must still have the dispatched
+   commit and the PR head as its two parents, in that order. If `main` advances,
+   start a new **Run workflow** on `main`. If GitHub is still calculating the
+   merge after the automatic retries, wait for the PR page to finish updating.
+3. Download the artifact for this PR, tier and merge SHA. Review the aggregate
+   and added cases in `comparison.md`, then use `comparison.json` for the
+   individual pairs. Keep the JSON with the review before artifacts expire.
+   A later push can supersede a manual result even if that run passed.
+4. After integration, follow the [record guide](records/README.md). A larger
+   run provides context for its smaller prefixes. Register only the tier
+   actually requested, using its own score and configuration.
+
+Allow for 200 predictions at the extended tier and 2,000 at the full tier.
+Job budgets are 80, 150 and 350 minutes respectively for quick, extended and
+full. An unusually slow program can exceed a job budget even when individual
+predictions finish within 120 seconds. An interrupted run has no complete
+score. Retain the failure log and rerun on a suitable host.
+
 ## Operating the PR workflow
 
 Use ephemeral GitHub-hosted Linux runners with read-only repository permission.

@@ -1,5 +1,11 @@
 # Changes
 
+## Tiered public evaluation
+
+- Keep automatic PR checks at 12 cases. Maintainers can request 100 or 1,000 cases for an open PR.
+- Show the change on added cases alongside cumulative scores. Flag gains that reverse across groups.
+- Keep a separate history for each tier and evaluation configuration. Existing 12-case receipts retain their names and scores.
+
 ## hack-af
 
 - Adopted `hack-af` for the project, local image tags, workflows and report titles.
