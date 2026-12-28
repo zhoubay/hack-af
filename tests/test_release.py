@@ -53,12 +53,17 @@ class ReleaseTests(unittest.TestCase):
         self.assertRegex(upload, r"(?m)^ *if-no-files-found: +error *$")
         return source, steps, actions["actions/checkout"]
 
-    def test_history_only_publishes_main_reports(self):
+    def test_make_defaults_to_dev_for_comparisons_and_main_for_milestones(self):
+        source = (ROOT / "Makefile").read_text(encoding="utf-8")
+        self.assertRegex(source, r"(?m)^BASE \?= origin/dev$")
+        self.assertRegex(source, r"(?m)^MAIN \?= main$")
+
+    def test_history_only_publishes_dev_reports(self):
         reports = ["history.html", "history.json", "history.md", "leaderboard.json", "leaderboard.md"]
         source, _, checkouts = self.check_workflow(
             "history.yml", ["contents: read"], ["build/history/" + f for f in reports], 1)
-        self.assertRegex(block(source, "push:"), r"(?m)^branches: *\[main\] *$")
-        self.assertRegex(block(source, "history:"), r"(?m)^if: +github\.ref *== *'refs/heads/main' *$")
+        self.assertRegex(block(source, "push:"), r"(?m)^branches: *\[dev\] *$")
+        self.assertRegex(block(source, "history:"), r"(?m)^if: +github\.ref *== *'refs/heads/dev' *$")
         self.assertRegex(checkouts[0], r"(?m)^ *fetch-depth: +0 *$")
         self.assertNotRegex(checkouts[0], r"(?m)^ *ref:")
 

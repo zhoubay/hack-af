@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import time
 from urllib.parse import urlencode
 
-from tools import improve_review
+from tools import dev_branch, improve_review
 
 _LOGIN = r"[A-Za-z0-9][A-Za-z0-9-]{0,38}"
 
@@ -178,39 +178,40 @@ def _submit(client, temp, review, upstream, agent):
     branch = "harbor/" + candidate
     pulls = f"repos/{upstream}/pulls"
 
-    def check_main():
-        if _tip(client, upstream, "main") != base:
-            raise PublishError("Upstream main moved. Review again against the new base.")
+    def check_dev():
+        if _tip(client, upstream, dev_branch.TARGET) != base:
+            raise PublishError("Upstream dev moved. Review again against the new base.")
 
     login = client.api("user")["login"]
     if not re.fullmatch(_LOGIN, login):
         raise PublishError("Expected a GitHub user login.")
     title, body = _proposal(review, agent, login)
-    check_main()
+    check_dev()
     head_repo = _head_repo(client, upstream, login)
     head = f"{login}:{branch}"
-    prior = client.api(pulls + "?" + urlencode({"head": head, "base": "main", "state": "all"}))
+    prior = client.api(pulls + "?" + urlencode({"head": head, "base": dev_branch.TARGET, "state": "all"}))
     if not isinstance(prior, list) or len(prior) > 1:
         raise PublishError("Unexpected results looking up the PR. Check it manually.")
     tip = _tip(client, head_repo, branch, missing=True)
     if tip is None and not prior:
-        check_main()
+        check_dev()
         client.push(temp, head_repo, branch, candidate)
         tip = _tip(client, head_repo, branch)
     if tip != candidate:
         raise PublishError("The topic branch changed or disappeared. Refusing to overwrite it.")
-    check_main()
+    check_dev()
     pr = prior[0] if prior else client.api(pulls, {
-        "base": "main", "head": branch if head_repo == upstream else head,
+        "base": dev_branch.TARGET, "head": branch if head_repo == upstream else head,
         "title": title, "body": body, "maintainer_can_modify": False,
     })
     number = pr["number"]
     if (pr["state"] != "open" or type(number) is not int or number < 1
             or pr["base"]["repo"]["full_name"].lower() != upstream.lower()
-            or pr["base"]["ref"] != "main" or pr["base"]["sha"] != base
+            or pr["base"]["ref"] != dev_branch.TARGET or pr["base"]["sha"] != base
             or pr["head"]["repo"]["full_name"].lower() != head_repo.lower()
             or pr["head"]["ref"] != branch or pr["head"]["sha"] != candidate):
         raise PublishError("Closed or mismatched PR. Inspect the branch and PR before retrying.")
     return {"url": f"https://github.com/{upstream}/pull/{number}", "number": number,
-            "head_repo": head_repo, "branch": branch, "base": base, "candidate": candidate,
+            "head_repo": head_repo, "branch": branch, "base_branch": dev_branch.TARGET,
+            "base": base, "candidate": candidate,
             "created": not prior}

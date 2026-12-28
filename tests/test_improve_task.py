@@ -41,7 +41,7 @@ class ImprovementTaskTests(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("never include this fixture")
         self.base = self.save()
-        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.git("update-ref", "refs/remotes/origin/dev", self.base)
 
     def git(self, *args):
         return subprocess.check_output([
@@ -94,14 +94,14 @@ class ImprovementTaskTests(unittest.TestCase):
         self.assertEqual(json.loads(subprocess.check_output(cli, cwd=self.root)), receipt)
         self.assertEqual(self.inventory(self.task), self.inventory(second))
 
-    def test_reject_ambiguous_stale_or_moved_main(self):
+    def test_reject_ambiguous_stale_or_moved_branch(self):
         self.source.write_text("X = 2\n")
         new = self.save()
-        for main, base in (("main", self.base), ("origin/main", new), ("main", "HEAD"),
-                           ("main", new[:10]), ("refs/tags/main", new), ("topic", new)):
+        for main, base in (("main", self.base), ("origin/dev", new), ("main", "HEAD"),
+                           ("main", new[:10]), ("refs/tags/main", new), ("refs/tags/dev", new), ("topic", new)):
             with self.subTest(main=main, base=base), self.assertRaises(ValueError):
                 improve_task.build(self.repo, base, self.task, main=main)
-        with patch.object(improve_task.milestone, "_main", side_effect=[self.base, new]):
+        with patch.object(improve_task.milestone, "_ref", side_effect=[self.base, new]):
             with self.assertRaisesRegex(ValueError, "moved"):
                 improve_task.build(self.repo, self.base, self.task)
         self.assertFalse(self.task.exists())

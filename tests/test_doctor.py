@@ -13,7 +13,7 @@ from tools import doctor
 
 
 class DoctorTests(unittest.TestCase):
-    def check(self, main="origin/main", trial=False, **overrides):
+    def check(self, main="origin/dev", trial=False, **overrides):
         calls = []
         data = {"git": "1" * 40, "sha256sum": "", "make": "GNU Make", "tar": "tar",
                 "harbor": "0.31.0", "compose": "v2.39.0", "info": "linux",
@@ -34,13 +34,15 @@ class DoctorTests(unittest.TestCase):
         status, log, calls = self.check()
         self.assertEqual(status, 0)
         self.assertEqual({c[0] for c in calls}, {"git", "sha256sum"})
-        self.assertIn("--main upstream/main", log)
+        self.assertIn("--branch upstream/dev", log)
+        self.assertEqual(calls[0][-1], "refs/remotes/origin/dev")
         self.assertIn("--no-fetch --prepare-only", log)
-        for main, ref in (("main", "refs/heads/main"), ("upstream/main", "refs/remotes/upstream/main")):
+        for main, ref in (("dev", "refs/heads/dev"), ("upstream/dev", "refs/remotes/upstream/dev"),
+                          ("main", "refs/heads/main"), ("upstream/main", "refs/remotes/upstream/main")):
             status, log, calls = self.check(main)
             self.assertEqual(status, 0)
             self.assertEqual(calls[0][-1], ref)
-            self.assertIn(f"--main {main} ", log)
+            self.assertIn(f"--branch {main} ", log)
         with self.assertRaises(ValueError):
             self.check("--help/main")
 

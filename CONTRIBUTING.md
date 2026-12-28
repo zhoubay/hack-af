@@ -13,6 +13,18 @@ For third-party material, identify its owner, source, version, changes and
 redistribution terms. Document separate terms in [NOTICE.md](NOTICE.md).
 Keep material with unresolved rights out of the PR.
 
+## Choose the PR target
+
+| Change | Source | Target | Check |
+| --- | --- | --- | --- |
+| Code, docs, tests, evidence and agent proposals | A topic branch in this repository or a fork | `zhoubay/hack-af:dev` | **Public paired evaluation** |
+| Release | `zhoubay/hack-af:dev` | `zhoubay/hack-af:main` | **Require dev promotion** |
+
+Only the owner, `zhoubay`, should merge PRs into either branch.
+Use a merge commit for the release so both branch histories are preserved.
+A fork's branch named `dev` cannot serve as the release source. See the
+[branch policy](docs/branch-policy.md) for the required repository settings.
+
 ## Coordinate before writing code
 
 - Search open PRs and the rule history. Use the [proposal form](.github/ISSUE_TEMPLATE/rule.md)
@@ -28,14 +40,15 @@ Keep material with unresolved rights out of the PR.
 
 ## Start from another contributor's work
 
-1. Fetch the upstream project or a collaborator's branch. Record the commit you used.
+1. Fetch `origin/dev` from the project or `upstream/dev` in your fork.
+   Record your starting commit and the source of any work you build on.
 2. Create a topic branch from that commit. When incorporating an open PR, preserve
    the original commits where possible. Link the source PRs and credit each author
    for patches you adapted, including cherry-picks and squashed changes.
 3. Explain the expected benefit and what could regress. If AI contributed,
    record the tool, known model version, its role and human decisions. Omit
    credentials, raw private conversations and personal details.
-4. Commit the implementation and evidence. Open a PR against `main`. Use the
+4. Commit the implementation and evidence. Open a PR against `dev`. Use the
    [template](.github/pull_request_template.md) even for tests or documentation.
 
 Use your public display name and an email you are willing to publish.
@@ -86,23 +99,23 @@ qualify a record. A lower mean is a reason to investigate trade-offs.
 
 ## Request a larger comparison
 
-Every PR targeting `main` gets the quick comparison. For a rule change, we
+Every PR targeting `dev` gets the quick comparison. For a rule change, we
 recommend checking the extended panel before accepting a performance claim.
 Use the full development set for milestones. A quick gain can disappear on
 the next 88 or 900 examples. Each dispatch runs both versions from scratch.
 
 1. Open **Actions → hack-af · Compare public predictions → Run workflow**.
-   Select `main`, enter the open PR number under `pr_number`, then choose
+   Select `dev`, enter the open PR number under `pr_number`, then choose
    `extended` or `full` under `tier`. GitHub enables [manual runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
    once the workflow is on the default branch.
 2. Check the base and proposed merge commits in the summary. The manual job
-   checks the live `main` branch against the dispatched commit. An older PR
+   checks the live `dev` branch against the dispatched commit. An older PR
    can report an earlier base. The actual merge must still have the dispatched
-   commit and the PR head as its two parents, in that order. If `main` advances,
-   start a new **Run workflow** on `main`. If GitHub is still calculating the
+   commit and the PR head as its two parents, in that order. If `dev` advances,
+   start a new **Run workflow** on `dev`. If GitHub is still calculating the
    merge after the automatic retries, wait for the PR page to finish updating.
    If the preview still has stale parents, ask the author to merge the latest
-   `upstream/main` into the topic branch. Check the new diff and both parents
+   `upstream/dev` into the topic branch. Check the new diff and both parents
    before launching a fresh run. Keep the parent validation enabled.
 3. Download the artifact for this PR, tier and merge SHA. Review the aggregate
    and added cases in `comparison.md`, then use `comparison.json` for the
@@ -129,10 +142,9 @@ Candidate test files and changes to the evaluator require separate maintainer
 review in isolation. Avoid running a contributor's Makefile on the organizer host.
 
 Before opening the repository, appoint reviewers for `records/`, `.github/`, `benchmark/`,
-`benchmark.sha256`, `bin/`, `improve/`, `tests/` and `tools/`. Require an up-to-date branch, review
-and the **Public paired evaluation** check on `main`. Configure approval for
-external workflows and check workflow changes before allowing a run. No such
-remote policies are installed by this local repository.
+`benchmark.sha256`, `bin/`, `improve/`, `tests/` and `tools/`. Check the live repository
+settings against the [branch policy](docs/branch-policy.md). Configure approval
+for external workflows and check workflow changes before allowing a run.
 
 Use only the public development scores in a PR. Do not request a hidden score
 for every patch. The organizer separately selects frozen milestones and manages

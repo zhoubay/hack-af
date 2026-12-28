@@ -24,7 +24,7 @@ a run. A successful static audit leaves human white-box review pending.
 Keep runner hosts disposable, repository permissions read-only and organizer
 data, private tokens and shared Docker daemons out of contributor jobs.
 
-The public review covers the current development branch and its frozen
+The public review covers the `dev` branch and its frozen
 benchmark. Send scoring discrepancies that involve only public data through
 the [evaluation issue template](.github/ISSUE_TEMPLATE/evaluation.md).
 Report a potential disclosure privately even when it also changes a score.
@@ -41,5 +41,5 @@ Use `bin/hack-af preflight` from a trusted checkout to diagnose GitHub reads.
 A successful read cannot establish permission to write a branch or open a PR.
 For separate development and publication machines, move only the exported
 proposal to the publication host and run a fresh review against the current
-upstream commit. If the base changed, re-evaluate the proposed code against
+upstream `dev` commit. If the base changed, re-evaluate the proposed code against
 the new snapshot. Editing a commit ID alone loses the experiment's context.

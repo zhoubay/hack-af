@@ -2,12 +2,12 @@ name: hack-af · Compare public predictions
 run-name: ${{ github.event.pull_request.title || format('{0} public evaluation for PR {1}', inputs.tier, inputs.pr_number) }}
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
-    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+    branches: [dev]
   workflow_dispatch:
     inputs:
       pr_number:
-        description: Open pull request targeting main
+        description: Open pull request targeting dev
         required: true
         type: string
       tier:
@@ -29,8 +29,9 @@ concurrency:
 
 jobs:
   compare:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
-    name: Public paired evaluation
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')
+    # Manual runs on any ref must not satisfy the required PR check.
+    name: ${{ github.event_name == 'pull_request' && 'Public paired evaluation' || format('Manual paired evaluation ({0})', inputs.tier) }}
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 80 || inputs.tier == 'extended' && 150 || 350 }}
     env:
@@ -44,7 +45,7 @@ jobs:
           ref: ${{ env.BASE }}
           path: trusted
           persist-credentials: false
-      - name: Resolve the requested PR using the dispatched main revision
+      - name: Resolve the requested PR using the dispatched dev revision
         if: github.event_name == 'workflow_dispatch'
         id: manual
         working-directory: trusted

@@ -1,3 +1,6 @@
+<!-- Send all contributions to zhoubay/hack-af:dev. A release PR targeting main
+     must come from the dev branch of this same repository. -->
+
 ## Starting point
 
 Base commit and related work (issues, PRs, authors and co-authors)

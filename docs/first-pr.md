@@ -18,7 +18,7 @@ git clone git@github.com:YOUR-NAME/hack-af.git
 cd hack-af
 git remote add upstream git@github.com:zhoubay/hack-af.git
 git fetch upstream
-git switch --no-track -c docs/r006-scope upstream/main
+git switch --no-track -c docs/r006-scope upstream/dev
 git rev-parse HEAD
 make start
 ```
@@ -46,7 +46,7 @@ git diff -- rules/catalog.json
 git add rules/catalog.json
 git diff --cached --check
 git commit -m "Clarify how to review the limits of R006"
-make review BASE=upstream/main CANDIDATE=HEAD OUT=build/review-01
+make review BASE=upstream/dev CANDIDATE=HEAD OUT=build/review-01
 make package ZIP=build/r006.zip
 ```
 
@@ -73,20 +73,20 @@ the timeline. Start from a clean working tree and replace `COMMIT` below.
 ```sh
 git fetch upstream
 git show --stat COMMIT
-git merge-base --is-ancestor COMMIT upstream/main &&
+git merge-base --is-ancestor COMMIT upstream/dev &&
     git switch --no-track -c work/next-rule COMMIT
 ```
 
 If the commit is still in an open PR, coordinate with its author and
 review the branch before running any of its code. Compare your work with
-both its starting point and the latest upstream before requesting review.
+both its starting point and the latest `upstream/dev` before requesting review.
 
 For a local comparison, use a dedicated Linux amd64 Docker host with tar.
 The first build needs network access. Use only trusted tools and images.
 
 ```sh
 make setup
-make compare BASE=upstream/main CANDIDATE=HEAD TIER=quick OUT=build/quick-01
+make compare BASE=upstream/dev CANDIDATE=HEAD TIER=quick OUT=build/quick-01
 cat build/quick-01/comparison.md
 ```
 
@@ -100,11 +100,12 @@ can differ from a local branch when upstream moves.
 
 ```sh
 git fetch upstream
-git diff --stat upstream/main...HEAD
+git diff --stat upstream/dev...HEAD
 git push -u origin HEAD
 ```
 
-Open a PR against `zhoubay/hack-af` on `main`. Fill in the
+Select `zhoubay/hack-af` as the base repository and **`dev`** as the base
+branch. Check the target even if GitHub preselected a branch. Fill in the
 [template](../.github/pull_request_template.md). Include your parent revision,
 linked work, human decisions, AI assistance, tests and trade-offs. Keep
 credentials, unreleased datasets, ZIPs and build outputs out of Git.
