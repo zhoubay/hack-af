@@ -1,0 +1,57 @@
+name: hack-af · PR 23 Linux and isolated replay validation
+on:
+  push:
+    branches: [validation/research-replay-9357431]
+
+permissions:
+  contents: read
+
+env:
+  TARGET: 93574318eb1e8f4d4e6d47b3f66ed8d635eb26f4
+  BASE: 1beaf36eea4a8694bb93feaf0e73ff83683df935
+  HARBOR_TELEMETRY: '0'
+  LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+
+jobs:
+  linux:
+    name: Linux tests at the pinned PR head
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ env.TARGET }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Validate archive, kit, rules and all tests including replay
+        run: |
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          python3 --version
+          bin/hack-af attempts check --branch origin/dev
+          make kit check test
+          make history
+  docker:
+    name: Real local Harbor handoff and Docker replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: ${{ env.TARGET }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Get only the smoke test from this validation commit
+        run: |
+          test "$(git rev-parse HEAD)" = "$TARGET"
+          git show "$GITHUB_SHA:validation/replay_smoke.py" > "$RUNNER_TEMP/replay_smoke.py"
+          make kit
+          docker version
+          docker compose version
+      - name: Set up Harbor and standard comparison images
+        run: |
+          python3 -IB -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -IB -m pip install -q 'harbor==0.31.0' 'harbor-framework-client==0.11.0'
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          make images
+      - name: Measure a harmless comment-only change and replay it without the author directory
+        run: python -IBu "$RUNNER_TEMP/replay_smoke.py"
