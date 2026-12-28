@@ -1,0 +1,235 @@
+"""Independently measure public gains on the trusted host after a trial stops."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from tools.improve_contract import CATALOG, PIN, REPORTS, _oid, collect, reward
+from tools.tiers import SIZES
+
+
+def _git(repo, *args, data=b"", timestamp=None):
+    # Object operations never check out a tree, invoke a filter or write to
+    # the user's index. No SSH, GitHub credentials or ambient git settings.
+    env = {
+        "PATH": os.environ["PATH"], "LC_ALL": "C", "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ALLOW_PROTOCOL": "file",
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    if timestamp is not None:
+        for role in ("AUTHOR", "COMMITTER"):
+            env[f"GIT_{role}_NAME"] = "hack-af proposal"
+            env[f"GIT_{role}_EMAIL"] = "proposal@hack-af.invalid"
+            env[f"GIT_{role}_DATE"] = f"@{timestamp} +0000"
+    result = subprocess.run(
+        ["git", "--no-replace-objects", "-C", str(repo), "-c", "core.hooksPath=/dev/null", *args],
+        env=env, input=data, capture_output=True, timeout=120)
+    if result.returncode:
+        raise ValueError(f"Local Git operation failed during proposal review ({args[0]})")
+    return result.stdout
+
+
+def patch_bytes(repo: Path, base_commit: str, candidate_commit: str) -> bytes:
+    if not all(map(_oid, (base_commit, candidate_commit))):
+        raise ValueError("Expected two full GitHub commit IDs")
+    return _git(repo, "diff", "--no-ext-diff", "--no-textconv", "--full-index",
+                "--binary", "--no-renames", base_commit, candidate_commit, "--")
+
+
+def _complexity(files):
+    submission = {key: data for key, data in files.items() if key.startswith("submission/")}
+    return {
+        "files": len(submission),
+        "bytes": sum(map(len, submission.values())),
+        "python_lines": sum(1 for key, data in submission.items() if key.endswith(".py")
+                            for line in data.splitlines() if line.strip()),
+    }
+
+
+def _candidate(repo, base, files, work):
+    """Build a single-parent Git object from captured bytes in a disposable index."""
+    work.mkdir()
+    _git(work, "init", "--quiet", "--bare", "--template=")
+    _git(work, "fetch", "--quiet", "--no-tags", str(repo.resolve()), base)
+    _git(work, "read-tree", base)
+    index = _git(work, "ls-files", "--stage", "-z", "--", "submission/", CATALOG, "tests/")
+    modes, old, records = {}, {}, []
+    for line in index.rstrip(b"\0").split(b"\0"):
+        if not line:
+            continue
+        meta, name = line.split(b"\t", 1)
+        mode, blob, _ = meta.split()
+        modes[name] = mode
+        if name.startswith(b"submission/"):
+            key = name.decode("ascii")
+            old[key] = _git(work, "cat-file", "blob", blob.decode())
+            if key not in files:  # Complete replacement of submission, overlay tests.
+                records.append(b"0 " + b"0" * 40 + b"\t" + name + b"\0")
+    tests = {name.split(b"/")[1].lower() for name in modes if name.startswith(b"tests/")}
+    for key, data in sorted(files.items()):
+        if key != CATALOG and not key.startswith(("submission/", "tests/")):
+            continue
+        name = key.encode("ascii")
+        if name.startswith(b"tests/"):
+            test = name.split(b"/")[1].lower()
+            if test in tests:
+                raise ValueError("Proposals may only add new test files")
+            tests.add(test)
+        mode = modes.get(name, b"100644")
+        if mode not in (b"100644", b"100755"):
+            raise ValueError("Expected regular base files")
+        digest = _git(work, "hash-object", "-w", "--stdin", data=data).strip()
+        records.append(mode + b" " + digest + b"\t" + name + b"\0")
+    _git(work, "update-index", "-z", "--index-info", data=b"".join(records))
+    tree = _git(work, "write-tree").decode().strip()
+    # Repeated reviews of the same bytes must yield the same candidate ID.
+    timestamp = int(_git(work, "show", "-s", "--format=%ct", base)) + 1
+    candidate = _git(work, "commit-tree", tree, "-p", base, "-m",
+                     "Propose a Harbor rule experiment", timestamp=timestamp).decode().strip()
+    _git(work, "update-ref", "refs/heads/proposal", candidate)
+    return candidate, {"base": _complexity(old), "candidate": _complexity(files)}
+
+
+def _compare(repo, base, candidate, out, tier, check_only, runner_image, scorer_image):
+    # Run the host's trusted comparator. Candidate files stay in Git objects
+    # until the comparator snapshots the audited submission and catalog.
+    command = [sys.executable, "-IB", str(Path(__file__).resolve().with_name("compare.py")),
+               "--repo", str(repo), "--base", base, "--candidate", candidate,
+               "--out", str(out), "--tier", tier,
+               "--runner-image", runner_image, "--scorer-image", scorer_image]
+    if check_only:
+        command.append("--check-only")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GH_", "GITHUB_"))}
+    process = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, env=env)
+    # Exit 1 can still be a completed comparison with validity regressions.
+    report = out / "comparison.json"
+    if process.returncode not in (0, 1) or not report.is_file():
+        raise ValueError("Trusted comparison failed. Check the catalog, submission audit and evaluator setup.")
+    data = json.loads(report.read_text())
+    if (data["mode"] != ("check" if check_only else "development")
+            or data["sources"]["base"]["commit"] != base
+            or data["sources"]["candidate"]["commit"] != candidate
+            or data["candidate_parents"] != [base]
+            or process.returncode != int(data.get("review_required", False))):
+        raise ValueError("Comparison does not match the reconstructed proposal")
+    return data
+
+
+def eligible(review: dict) -> bool:
+    """Gate a PR from an in-memory host result. This never authenticates a file."""
+    try:
+        gain = reward(review["base_score"], review["candidate_score"],
+                      review["base_valid_rate"], review["candidate_valid_rate"])
+        return (review["status"] == "improved" and review["tier"] in ("extended", "full")
+                and type(review["total_cases"]) is int and review["total_cases"] == SIZES[review["tier"]]
+                and _oid(review["base_commit"]) and _oid(review["candidate_commit"])
+                and review["base_commit"] != review["candidate_commit"]
+                and re.fullmatch(r"[a-f0-9]{64}", review["patch_sha256"]) is not None
+                and review["patch_sha256"] != hashlib.sha256(b"").hexdigest()
+                and type(review["delta"]) in (int, float) and type(review["reward"]) in (int, float)
+                and gain > 0 and gain == review["delta"] == review["reward"])
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
+def _measure(data, tier):
+    scores = data["scores"]
+    if data["tier"] != tier or scores["total_cases"] != SIZES[tier]:
+        raise ValueError("Comparison does not cover the requested public panel")
+    a, b = scores["base"], scores["candidate"]
+    delta = b["reward"] - a["reward"]
+    gain = reward(a["reward"], b["reward"], a["valid_rate"], b["valid_rate"])
+    status = "improved" if gain > 0 else "no_improvement"
+    if data["review_required"] or a["valid_rate"] != 1 or b["valid_rate"] != 1:
+        status, gain = "invalid", 0.0
+    if (a["submission_sha256"] == b["submission_sha256"] and delta != 0
+            and status != "invalid"):
+        raise ValueError("Identical submissions produced different scores")
+    return {
+        "status": status, "delta": delta, "reward": gain,
+        "base_score": a["reward"], "candidate_score": b["reward"],
+        "base_valid_rate": a["valid_rate"], "candidate_valid_rate": b["valid_rate"],
+        "base_median_runtime_sec": a["median_runtime_sec"],
+        "candidate_median_runtime_sec": b["median_runtime_sec"],
+        "total_cases": scores["total_cases"], "wins": scores["wins"],
+        "ties": scores["ties"], "losses": scores["losses"],
+    }
+
+
+def _markdown(result):
+    a, b = (result["complexity"][key] for key in ("base", "candidate"))
+    lines = [
+        "# Harbor proposal review", "",
+        f"Base `{result['base_commit']}` · candidate `{result['candidate_commit']}`",
+        f"Patch SHA-256 `{result['patch_sha256']}`", "",
+        f"Status **{result['status']}** · PR gate **{'passed' if result['eligible'] else 'closed'}**",
+        "",
+    ]
+    if result["status"] == "checked":
+        lines.append("Only static checks ran. This review has no measured reward.")
+    else:
+        lines.append(f"Public {result['tier']} · {result['total_cases']} cases · "
+                     f"fixed TM-score change {result['delta']:+.6f} · reward {result['reward']:.6f}.")
+    lines.extend([
+        "", "| Submission | Base | Candidate |", "| --- | ---: | ---: |",
+        f"| Files | {a['files']} | {b['files']} |",
+        f"| Bytes | {a['bytes']} | {b['bytes']} |",
+        f"| Nonblank Python lines | {a['python_lines']} | {b['python_lines']} |",
+    ])
+    if result["status"] != "checked":
+        lines.extend([
+            f"| Mean fixed TM-score | {result['base_score']:.6f} | {result['candidate_score']:.6f} |",
+            f"| Valid outputs | {result['base_valid_rate']:.2%} | {result['candidate_valid_rate']:.2%} |",
+            f"| Median runtime (s) | {result['base_median_runtime_sec']:.3f} | "
+            f"{result['candidate_median_runtime_sec']:.3f} |",
+        ])
+    lines.extend([
+        "", "See [paired evidence](comparison/comparison.md) for rule changes and case statistics.",
+        "PRs require a positive gain on 100 or 1,000 cases with both sides fully valid.",
+        "Agent notes, experiments and ablations are unverified. Proposed tests have not run.",
+        "A maintainer still reviews white-box eligibility and provenance.", "",
+    ])
+    return "\n".join(lines)
+
+
+def review(repo: Path, base_commit: str, proposal: Path, out: Path, *, tier="quick",
+           check_only=False, runner_image="hack-af-runner:rc1", scorer_image="hack-af-scorer:rc1") -> dict:
+    """Independently score a candidate, leaving the source repository untouched."""
+    if tier not in SIZES:
+        raise ValueError("Expected a named public tier")
+    if out.exists() or out.is_symlink():
+        raise ValueError("Use a new review output directory")
+    files = collect(proposal, base_commit)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=out.parent, prefix=".review-") as tmp:
+        work, evidence = Path(tmp) / "repo.git", Path(tmp) / "evidence"
+        evidence.mkdir(mode=0o700)
+        candidate, complexity = _candidate(repo, base_commit, files, work)
+        data = _compare(work, base_commit, candidate, evidence / "comparison", tier, check_only,
+                        runner_image, scorer_image)
+        patch = patch_bytes(work, base_commit, candidate)
+        result = {
+            "base_commit": base_commit, "candidate_commit": candidate,
+            "patch_sha256": hashlib.sha256(patch).hexdigest(), "tier": tier,
+            "status": "checked", "delta": None, "reward": None, "total_cases": 0,
+            "complexity": complexity, "rules": data["rules"], "sources": data["sources"],
+            "whitebox_review": "pending",
+        }
+        if not check_only:
+            result.update(_measure(data, tier))
+        result["eligible"] = eligible(result)
+        _git(work, "bundle", "create", str((evidence / "candidate.bundle").resolve()),
+             "refs/heads/proposal", "^" + base_commit)
+        (evidence / "changes.patch").write_bytes(patch)
+        for name in (*REPORTS, PIN):
+            (evidence / name).write_bytes(files[name])
+        (evidence / "review.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
+        (evidence / "review.md").write_text(_markdown(result))
+        evidence.rename(out)
+    return result

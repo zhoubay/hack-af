@@ -14,22 +14,22 @@ from tools.tiers import SIZES
 class WorkflowTierTests(unittest.TestCase):
     def setUp(self):
         self.env = {
-            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/main",
+            "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_REF": "refs/heads/dev",
             "GITHUB_REPOSITORY": "example/hack-af", "GITHUB_SHA": "a" * 40,
             "PR_NUMBER": "27", "TIER": "extended",
         }
         self.pr = {
             "number": 27, "state": "open", "mergeable": True,
-            "base": {"repo": {"full_name": "example/hack-af"}, "ref": "main", "sha": "a" * 40},
+            "base": {"repo": {"full_name": "example/hack-af"}, "ref": "dev", "sha": "a" * 40},
             "head": {"repo": {"full_name": "fork/hack-af"}, "sha": "b" * 40},
             "merge_commit_sha": "c" * 40,
         }
-        self.main = {"ref": "refs/heads/main", "object": {"type": "commit", "sha": "a" * 40}}
+        self.dev = {"ref": "refs/heads/dev", "object": {"type": "commit", "sha": "a" * 40}}
 
     def test_manual_tiers_pin_the_same_pr(self):
         for tier in ("extended", "full"):
             with self.subTest(tier=tier), patch.object(
-                subprocess, "check_output", side_effect=[json.dumps(self.pr), json.dumps(self.main)]
+                subprocess, "check_output", side_effect=[json.dumps(self.pr), json.dumps(self.dev)]
             ) as api:
                 target = workflow_pr.resolve(dict(self.env, TIER=tier))
                 self.assertEqual(target, {"limit": SIZES[tier], "ref": "refs/pull/27/merge",
@@ -37,12 +37,12 @@ class WorkflowTierTests(unittest.TestCase):
                 self.assertEqual(api.call_args_list, [
                     call(["gh", "api", f"repos/example/hack-af/{path}"],
                          timeout=30, stdin=subprocess.DEVNULL)
-                    for path in ("pulls/27", "git/ref/heads/main")])
+                    for path in ("pulls/27", "git/ref/heads/dev")])
 
-    def test_older_pr_metadata_with_current_dispatch_and_main(self):
+    def test_older_pr_metadata_with_current_dispatch_and_dev(self):
         pr = dict(self.pr, base=dict(self.pr["base"], sha="d" * 40))
         with patch.object(subprocess, "check_output",
-                          side_effect=[json.dumps(pr), json.dumps(self.main)]), \
+                          side_effect=[json.dumps(pr), json.dumps(self.dev)]), \
                 redirect_stderr(StringIO()) as log:
             target = workflow_pr.resolve(self.env)
         self.assertEqual(target, {"ref": "refs/pull/27/merge", "limit": 100,
@@ -51,28 +51,28 @@ class WorkflowTierTests(unittest.TestCase):
         self.assertIn("aaaaaaaaaaaa", log.getvalue())
 
     def test_reject_moved_or_invalid_live_ref_even_when_pr_metadata_matches(self):
-        for main in (
-            dict(self.main, object={"type": "commit", "sha": "d" * 40}),
-            dict(self.main, ref="refs/heads/other"),
-            dict(self.main, object={"type": "tag", "sha": "a" * 40}),
-            dict(self.main, object={"type": "commit", "sha": None}),
+        for dev in (
+            dict(self.dev, object={"type": "commit", "sha": "d" * 40}),
+            dict(self.dev, ref="refs/heads/other"),
+            dict(self.dev, object={"type": "tag", "sha": "a" * 40}),
+            dict(self.dev, object={"type": "commit", "sha": None}),
         ):
-            with self.subTest(main=main), patch.object(
-                subprocess, "check_output", side_effect=[json.dumps(self.pr), json.dumps(main)]
+            with self.subTest(dev=dev), patch.object(
+                subprocess, "check_output", side_effect=[json.dumps(self.pr), json.dumps(dev)]
             ):
-                with self.assertRaisesRegex(ValueError, "main moved|Expected a commit"):
+                with self.assertRaisesRegex(ValueError, "dev moved|Expected a commit"):
                     workflow_pr.resolve(self.env)
 
     def test_repository_name_case_is_insensitive(self):
         with patch.object(subprocess, "check_output",
-                          side_effect=[json.dumps(self.pr), json.dumps(self.main)]):
+                          side_effect=[json.dumps(self.pr), json.dumps(self.dev)]):
             target = workflow_pr.resolve(dict(self.env, GITHUB_REPOSITORY="Example/Hack-AF"))
         self.assertEqual(target["ref"], "refs/pull/27/merge")
 
     @patch("tools.workflow_pr.time.sleep")
     def test_wait_for_refreshed_test_merge(self, sleep):
         pending = dict(self.pr, mergeable=None, merge_commit_sha="e" * 40)
-        with patch.object(workflow_pr, "_api", side_effect=[pending, self.pr, self.main]):
+        with patch.object(workflow_pr, "_api", side_effect=[pending, self.pr, self.dev]):
             target = workflow_pr.resolve(self.env)
         self.assertEqual(target["merge"], self.pr["merge_commit_sha"])
         sleep.assert_called_once_with(2)
@@ -96,7 +96,8 @@ class WorkflowTierTests(unittest.TestCase):
 
     def test_untrusted_inputs_stop_before_api_lookup(self):
         for key, value in [
-            ("GITHUB_REF", "refs/heads/topic"), ("GITHUB_REF", "refs/tags/main"),
+            ("GITHUB_REF", "refs/heads/main"), ("GITHUB_REF", "refs/heads/topic"),
+            ("GITHUB_REF", "refs/tags/dev"), ("GITHUB_SHA", "dev"),
             ("GITHUB_EVENT_NAME", "pull_request"), ("TIER", "quick"), ("TIER", "100"),
             ("PR_NUMBER", "0"), ("PR_NUMBER", "-3"), ("PR_NUMBER", "1/merge"),
             ("PR_NUMBER", "1\nother=2"), ("PR_NUMBER", "2;exit"), ("PR_NUMBER", "01"),
@@ -112,6 +113,7 @@ class WorkflowTierTests(unittest.TestCase):
             {"merge_commit_sha": "a" * 40 + "\noutput=bad"}, {"head": {"sha": "HEAD"}},
             {"base": dict(self.pr["base"], sha="bad")},
             {"base": dict(self.pr["base"], repo={"full_name": "other/hack-af"})},
+            {"base": dict(self.pr["base"], ref="main")},
             {"base": dict(self.pr["base"], ref="release")},
         ]:
             with self.subTest(change=change), patch.object(
@@ -119,6 +121,16 @@ class WorkflowTierTests(unittest.TestCase):
             ):
                 with self.assertRaises(ValueError):
                     workflow_pr.resolve(self.env)
+
+    def test_prs_including_retargeted_ones_and_manual_evaluations_use_dev(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/compare.yml"
+        source = workflow.read_text()
+        self.assertIn("branches: [dev]", source)
+        self.assertIn("types: [opened, synchronize, reopened, ready_for_review, edited]", source)
+        self.assertIn("github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev'", source)
+        self.assertIn("github.event_name == 'pull_request' && 'Public paired evaluation'", source)
+        self.assertIn("Manual paired evaluation", source)
+        self.assertNotIn("refs/heads/main", source)
 
     def test_quick_path_supports_the_pre_tier_base_and_checks_merge_parents(self):
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/compare.yml"

@@ -1,49 +1,100 @@
 # hack-af
 
-Can people and AI assistants build a readable expert system that keeps improving
-as new contributors take over? Start with an existing Git revision, change a
-rule and compare it against its parent on the same public examples.
+**Can a community use AI to write and maintain an expert system that matches
+a neural predictor?** Start with one protein sequence. Apply rules you can
+read, test and revise. Produce a single backbone in PDB format.
 
-[中文指南](README.zh-CN.md) · [Contribute](CONTRIBUTING.md) · [Rule catalog](rules/README.md) · [Record history](records/README.md) · [V0 evidence](records/v0.json)
+[中文指南](README.zh-CN.md) · [Your first PR](docs/first-pr.md) · [Rules](rules/README.md) · [Leaderboard](records/README.md) · [Contribution guide](CONTRIBUTING.md)
 
-hack-af is a private community project for white-box protein backbone prediction.
-The `v0` tag preserves the original predictor and its provenance. The repository
-includes an independent copy of the public practice evaluator. A PR contributes
-to the shared implementation. Organizers handle official contest entries and
-blind scoring separately.
+Original hack-af code and documentation, including the project's own
+evaluation kit, use the [MIT License](LICENSE.md). See [NOTICE.md](NOTICE.md)
+for data, derived tables and third-party terms. Keep private data out of Git.
+
+## Where to send changes
+
+Start a topic branch from `origin/dev` in the official repository or
+`upstream/dev` in a fork. **Open every contribution PR against
+`zhoubay/hack-af:dev`.** The release PR to `main` must come from this
+repository's own `dev` branch. See the [branch policy](docs/branch-policy.md).
+
+## Choose a starting point
+
+**First agent run?** In a trusted clone, run `bin/hack-af doctor` to check
+the cached baseline and kit offline. For a fork with an upstream remote,
+add `--branch upstream/dev`. [Prepare the first trial](docs/improve.md)
+before using model credits.
+
+| Goal | Start here | Result |
+| --- | --- | --- |
+| Improve a rule with others | [Fork and open a PR](docs/first-pr.md) | Paired feedback on 12, 100 or 1,000 development examples |
+| Ask an agent to build on `dev` | [Run an improvement trial](docs/improve.md) | A tested patch and optional GitHub PR |
+| Try the task in Harbor | [Dataset](https://hub.harborframework.com/datasets/zhoubay/hack-af) · [Task](https://hub.harborframework.com/tasks/zhoubay/hack-af-backbone) | A practice reward on the first 3 of the same 1,000 examples |
+| Freeze a community version | [Milestone handoff](docs/milestones.md) | A reproducible ZIP and a receipt for a `main` release |
+
+The companion dataset is `zhoubay/hack-af@1.0.0-rc.2`. Access to the
+repository, dataset and results is managed separately. You can contribute
+without a Harbor account. The organizer handles blind evaluation and manual
+review separately. A PR, practice run or ZIP export never registers a team
+or posts a score to the private `blind-v1` board.
+
+## How to take part
+
+1. **Read a decision.** Pick a rule in [the catalog](rules/catalog.json).
+   Find its code, dependencies, source and limitations. See how the
+   [V0 statistics](rules/provenance.md) were computed.
+2. **Change one thing.** Build on another contributor's commit, give credit
+   and explain what could get worse. AI can help write and test the rule.
+   Document its role. A clear negative result helps others avoid repeating the experiment.
+3. **Compare on the same inputs.** A PR tests the proposed merge against
+   its parent. Review score, validity and runtime together. Contributions to
+   tests, documentation and reproducibility count too.
+
+For example, [PR #2](https://github.com/zhoubay/hack-af/pull/2) improved
+mean TM-score by 0.002342 on 12 cases, lost 0.003834 on 100 and gained
+0.000466 on 1,000. A small positive result can depend on which cases you try.
+These are development comparisons from an open experiment.
+
+### What a rule may use
+
+Use readable Python and NumPy, explicit formulas, documented aggregate
+statistics and bounded search. Do not include neural networks, learned weight
+files, per-sequence answers, template retrieval or network calls. Explain each
+table and decision in [RULES.md](submission/RULES.md). Reviewers check the
+source as well as the score.
+
+The runner calls `predict.py --input FILE --output FILE --seed INT`. Return chain
+A with N, Cα, C and O for every residue in order, numbered from 1. The evaluator
+checks identity and geometry, then scores fixed residue correspondence with
+TM-align against AFDB v6 predictions. The references here are AF2 models.
+Agreement on these examples does not establish experimental accuracy or
+explain how the neural model arrived at its answer.
 
 ## Follow the project
 
-In a full clone, run `make history` and open `build/history/history.html`.
-Search by contributor, rule, PR or commit. Each panel shows only results from
-the same public cases and execution settings. V0 starts at **0.180917** with
-12 of 12 valid outputs. Unscored contributions remain visible.
+Run `make leaderboard` from `dev` in a full clone. Open `build/history/history.html`
+to follow a ranked revision to its authors and rule changes. Search by
+contributor, rule, PR or commit. Each tier and execution configuration has
+its own standings. Only integrated revisions with verified receipts and
+all cases valid rank. Unscored contributions stay in the timeline.
+[V0](records/v0.json) starts at **0.180917** with 12 of 12 valid outputs.
 The [record guide](records/README.md) explains how maintainers attach results
 to an integrated commit. History can be rebuilt offline without Docker.
 
 ## First five minutes
 
-Use Linux amd64, Git, GNU Make, Python 3.11+ with SQLite and GNU coreutils.
-Run host commands only in your own trusted checkout. You can audit V0 and
-review two commits without a model, GPU, Docker, network or Harbor login.
+Use Linux amd64, Git, GNU Make, GNU coreutils, tar and Python 3.11+ with SQLite
+`deserialize`. From a full trusted clone, one command checks the kit,
+audits your working tree, runs tests and builds the offline history.
 
 ```sh
-make check test
-git switch -c my-rule main
-# Edit submission/ and rules/catalog.json. Add a regression test.
-make check test
-git add submission rules tests
-git commit -m "Explain the rule change and its expected effect"
-make review BASE=main CANDIDATE=HEAD OUT=build/review-01
+make start
 ```
 
-`check` and `package` read the working tree. `review` and `compare` read **commits**.
-Commit your changes first. Use a new output directory for each run.
-For a fork, use the fetched upstream branch as the base. To integrate someone
-else's patch, start a branch from their commit or merge their branch and retain
-their attribution.
+No GPU, Docker or Harbor login is needed for this step.
+Then try [the R006 walkthrough](docs/first-pr.md). It includes a fork, a
+small auditable change and a comparison with a known expected result.
 
-To verify the original submission fingerprints and rebuild the V0 table,
+To verify the original submission fingerprints and rebuild all 780 V0 counts,
 use a separate worktree at the `v0` tag. Choose an unused directory.
 
 ```sh
@@ -54,20 +105,21 @@ git worktree remove ../hack-af-v0
 
 ## Compare predictions locally
 
-The first build uses a local Linux Docker Engine with registry, Debian and PyPI
-access. Keep the development archive and scorer unchanged. No account or
-organizer service is used at inference time.
+After committing a change, use a local Linux Docker Engine and tar. The first
+build needs registry, Debian and PyPI access. Fetch the latest upstream
+branch before comparing. In a fork use `git fetch upstream` and set
+`BASE=upstream/dev`. Build only from a trusted checkout.
 
 ```sh
 make setup
-make compare BASE=main CANDIDATE=HEAD TIER=quick
+make compare BASE=origin/dev CANDIDATE=HEAD TIER=quick
 cat build/comparison-quick/comparison.md
 make package ZIP=build/my-rule.zip
 ```
 
 | Tier | Cases per version | Suggested use | GitHub trigger |
 | --- | ---: | --- | --- |
-| `quick` | 12 | Catch failures and get early feedback | Automatic on PRs targeting main |
+| `quick` | 12 | Catch failures and get early feedback | Automatic on PRs targeting `dev` |
 | `extended` | 100 | Check an apparent gain on the next 88 cases | Manual |
 | `full` | 1,000 | Review a milestone on all public development cases | Manual |
 
@@ -81,11 +133,10 @@ Both revisions use the same immutable image IDs. Each prediction gets a fresh of
 container with 2 CPUs, 4 GiB and 120 seconds. The scorer runs separately.
 Only the frozen contents of [submission/](submission/) enter the ZIP.
 
-The mean fixed-residue Cα TM-score measures agreement with AF2 references.
-Invalid predictions score zero. Public examples may overlap the inputs to the
-V0 table. Results are development feedback and cannot establish experimental
-accuracy or generalization. The historical pilot used a different set of 20
-examples. Its score is excluded from these comparisons.
+The final development score is the mean fixed-residue Cα TM-score, including
+zeros for invalid outputs. Some examples contributed to the V0 table. The
+20-case historical pilot used a different split and is excluded. Contest
+entry and blind scoring are separate organizer operations.
 
 ## What reviewers see
 
@@ -119,4 +170,6 @@ No job publishes a blind result, writes to a PR or merges code.
 | [rules/provenance.md](rules/provenance.md) | Rebuild the original statistics from public data |
 | [benchmark.sha256](benchmark.sha256) | File digests for the practice kit from AF-Contest 1.0.0-rc.1 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Forks, experiments, review, attribution and rollback |
-| [LICENSE.md](LICENSE.md) | Distribution status and third-party notices |
+| [LICENSE.md](LICENSE.md) | MIT License for original code and documentation |
+| [NOTICE.md](NOTICE.md) | License scope, data attribution and third-party notices |
+| [SECURITY.md](SECURITY.md) | How to report a private issue and review untrusted changes |

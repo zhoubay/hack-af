@@ -1,17 +1,21 @@
-# Distribution and attribution
+MIT License
 
-This is a local, private bootstrap copy. The project owner has not selected a
-project-wide license for the original code and contributions. Before sharing it
-publicly, confirm permission to distribute the predictor and evaluation kit,
-choose a code license and state the terms under which contributions are accepted.
-Retain the third-party notices below.
+Copyright (c) 2026 hack-af contributors
 
-- [AFDB v6 development material](benchmark/ATTRIBUTION.md) is credited to
-  EMBL-EBI and Google DeepMind under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-  The archive contains filtered and normalized predicted backbones, a source
-  manifest and metadata. The V0 statistics are aggregates derived from that
-  development material. [Reproduction notes](rules/provenance.md) describe the selection.
-- [TM-align](benchmark/TMalign.cpp) by Y. Zhang and J. Skolnick is included
-  with the original notice and references in its header. Keep them with copies.
-- The public evaluation files come from the AF-Contest 1.0.0-rc.1 practice kit.
-  [File digests](benchmark.sha256) identify the snapshot.
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

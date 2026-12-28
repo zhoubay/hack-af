@@ -100,7 +100,47 @@ def _panel(name, entries):
 </section>"""
 
 
-def render(history: dict) -> str:
+def _standings(board):
+    """Display the same ranks as the validated Markdown and JSON exports."""
+    if board is None:
+        return ""
+    links, sections = [], []
+    for i, tier in enumerate(board["tiers"]):
+        panels = tier["panels"]
+        label = _text(tier["tier"].title())
+        count = int(tier["total_cases"])
+        ranked = sum(p["ranked_count"] for p in panels)
+        caption = f'{ranked} ranked in {len(panels)} group{"s" if len(panels) != 1 else ""}'
+        links.append(f'<a href="#tier-{i}"><b>{label} · {count:,}</b>'
+                     f'<span>{caption if panels else "No recorded results"}</span></a>')
+        sections.append(f'<div id="tier-{i}">')
+        for panel in panels:
+            cells = []
+            for row in panel["rows"]:
+                rank = "Unranked" if row["rank"] is None else f'#{int(row["rank"])}'
+                commit = _text(row["commit"][:10])
+                people = ", ".join(map(_text, row["contributors"]))
+                cells.append(f'<tr><th scope="row">{rank}</th>'
+                             f'<td><a href="#v{int(row["version_index"])}"><code>{commit}</code></a></td>'
+                             f'<td>{people}</td><td><strong>{row["score"]:.6f}</strong></td>'
+                             f'<td>{int(row["valid_cases"]):,} / {count:,}</td></tr>')
+            sections.append(f'<section class="standings"><h3>{label} · {count:,} cases</h3>'
+                            f'<p>Configuration <code>{_text(panel["panel"])}</code></p>'
+                            '<div class="table-scroll" tabindex="0"><table>'
+                            '<thead><tr><th>Rank</th><th>Revision</th><th>Contributors</th>'
+                            '<th>Mean TM</th><th>Valid</th></tr></thead>'
+                            f'<tbody>{"".join(cells)}</tbody></table></div></section>')
+        if not panels:
+            sections.append(f'<p class="no-entries">{label} · {count:,} cases · No committed results yet.</p>')
+        sections.append('</div>')
+    return (f'<section class="board" id="leaderboard"><h2>Development leaderboard</h2>'
+            f'<p>{int(board["measured_count"])} of {int(board["revision_count"])} revisions have verified '
+            'receipts. Each configuration ranks fully valid revisions separately. '
+            'Choose a revision to see the rules and credits.</p>'
+            f'<nav aria-label="Development tiers">{"".join(links)}</nav>{"".join(sections)}</section>')
+
+
+def render(history: dict, board=None) -> str:
     """Use commit order within each panel. Show the newest commit first."""
     rows = history["versions"]
     groups = {}
@@ -120,6 +160,7 @@ def render(history: dict) -> str:
 <body><main>
 <header><b>hack-af</b><h1>Version history</h1>
 <p>{len(rows)} commit{'' if len(rows) == 1 else 's'} · {unscored} unscored · {len(groups)} development panel{'' if len(groups) == 1 else 's'}</p></header>
+{_standings(board)}
 <div class="row"><h2>Mean fixed TM-score</h2>
 <select id="panel" aria-label="Chart panel" hidden>{choices}</select></div>
 <p>Each chart uses one public development panel. Blind scores are excluded.</p>
@@ -164,6 +205,11 @@ function filter() {
 one('.filters').hidden = false;
 search.addEventListener('input', filter);
 kind.addEventListener('change', filter);
+document.querySelectorAll('.standings a').forEach(link => link.addEventListener('click', () => {
+  search.value = '';
+  kind.value = '';
+  filter();
+}));
 filter();
 """
 
@@ -175,6 +221,21 @@ body{margin:0;background:#f4f7f6;color:#1b3438;font:15px/1.55 system-ui,sans-ser
 main{max-width:920px;margin:auto;padding:40px 24px;overflow-wrap:anywhere}
 header{margin-bottom:34px}
 header b{font-size:12px;letter-spacing:.15em;color:#00705c}
+.board{margin:0 0 32px}
+.board nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin:16px 0}
+.board a{color:#006856;text-underline-offset:3px}
+.board nav a{display:grid;padding:12px 14px;background:#e0efea;border-radius:8px;text-decoration:none}
+.board nav a:hover,.board nav a:focus-visible{box-shadow:inset 0 0 0 2px #00705c}
+.board nav span{font-size:.83rem;color:#355450}
+.board>div,.standings,article{scroll-margin-top:16px}
+.board>div:target,article:target{outline:2px solid #00705c;outline-offset:3px;border-radius:10px}
+.standings{background:white;border:1px solid #d5e0de;border-radius:12px;padding:12px 18px;margin-bottom:10px}
+.table-scroll{overflow-x:auto}
+table{border-collapse:collapse;font-variant-numeric:tabular-nums;margin-top:12px;width:100%;text-align:left}
+th,td{border-top:1px solid #e2ebe8;padding:10px 12px 10px 0;white-space:nowrap}
+thead th{font-weight:500;font-size:.83rem;color:#4c6268}
+td:nth-child(3){white-space:normal;min-width:115px}
+.no-entries{padding:8px 12px;border-left:3px solid #b7cdc7;margin:7px 0}
 h1,h2,h3,p{margin:0}
 h1{font-size:clamp(2rem,6vw,3rem);letter-spacing:-.04em}
 h2{font-size:1.15rem}h3{font-size:1rem;margin:6px 0 2px}

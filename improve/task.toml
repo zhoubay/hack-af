@@ -1,0 +1,36 @@
+schema_version = "1.4"
+artifacts = ["/app/proposal"]
+
+[task]
+name = "zhoubay/hack-af-improve"
+version = "0.1.0-g@BASE@"
+description = "Propose one reviewable improvement to a pinned hack-af community predictor."
+keywords = ["protein-structure", "white-box", "python", "numpy"]
+
+[metadata]
+category = "scientific-computing"
+difficulty = "hard"
+tags = ["protein-structure", "white-box", "python"]
+base_commit = "@BASE@"
+
+[agent]
+user = "contestant"
+timeout_sec = 3600
+
+[environment]
+network_mode = "no-network"
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+build_timeout_sec = 1200
+
+[verifier]
+environment_mode = "separate"
+user = "root"
+timeout_sec = 4500
+
+[verifier.environment]
+network_mode = "no-network"
+cpus = 2
+memory_mb = 4096
+build_timeout_sec = 1200

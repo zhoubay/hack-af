@@ -6,3 +6,17 @@ __pycache__/
 .env
 .pytest_cache/
 *.zip
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.key
+*.pem
+/.ssh/
+/.aws/
+/private/
+/jobs/
+/reports/
+/secrets/
+/credentials/
+/submission/*.pdb

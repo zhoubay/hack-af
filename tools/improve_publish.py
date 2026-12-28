@@ -1,0 +1,217 @@
+"""Host-only publication of a freshly reviewed Harbor improvement."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+import time
+from urllib.parse import urlencode
+
+from tools import dev_branch, improve_review
+
+_LOGIN = r"[A-Za-z0-9][A-Za-z0-9-]{0,38}"
+
+
+class PublishError(RuntimeError):
+    """Safe to show to the contributor, even after an authenticated request."""
+
+
+def _git(repo, *cmd, token=None):
+    # Don't inherit credential helpers, URL rewrites, trace settings or agent secrets.
+    env = {"PATH": os.environ["PATH"], "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
+           "GIT_ALLOW_PROTOCOL": "https" if token else "file"}
+    if token:
+        auth = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+        # The Git 2.25 host predates GIT_CONFIG_COUNT. Base64 contains no quotes.
+        env["GIT_CONFIG_PARAMETERS"] = f"'http.https://github.com/.extraHeader=Authorization: Basic {auth}'"
+    try:
+        return subprocess.check_output(
+            ["git", "--no-replace-objects", "-C", str(repo), "-c", "core.hooksPath=/dev/null",
+             "-c", "http.followRedirects=false", *cmd], env=env,
+            stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        raise PublishError(f"Git {cmd[0]} failed. Check the reviewed bundle and repository access.") from None
+
+
+class GitHub:
+    def __init__(self):
+        self._token = os.getenv("GH_TOKEN") or os.getenv("GITHUB_TOKEN")
+        if not self._token:
+            raise PublishError("Set GH_TOKEN or GITHUB_TOKEN on the publishing host.")
+
+    def api(self, path, data=None, *, missing=False):
+        # Use one fixed HTTPS endpoint. Never follow redirects or print server responses.
+        method = "GET" if data is None else "POST"
+        connection = http.client.HTTPSConnection("api.github.com", timeout=30)
+        try:
+            connection.request(method, "/" + path, None if data is None else json.dumps(data),
+                               {"Accept": "application/vnd.github+json", "User-Agent": "hack-af",
+                                "Content-Type": "application/json",
+                                "Authorization": "Bearer " + self._token})
+            response = connection.getresponse()
+            if missing and response.status == 404:
+                return None
+            if response.status not in (200, 201, 202):
+                raise PublishError(f"GitHub {method} {path} returned HTTP {response.status}.")
+            return json.loads(response.read())
+        except (OSError, http.client.HTTPException, ValueError):
+            raise PublishError(f"GitHub {method} {path} failed. Check access and retry.") from None
+        finally:
+            connection.close()
+
+    def push(self, repo, head_repo, branch, candidate):
+        _git(repo, "push", "--no-verify", "--no-follow-tags", f"https://github.com/{head_repo}.git",
+             f"{candidate}:refs/heads/{branch}", token=self._token)
+
+
+def _verify_bundle(repo, bundle, temp, review):
+    """Import two immutable commits without touching the contributor's checkout."""
+    base, candidate = review["base_commit"], review["candidate_commit"]
+    _git(temp, "init", "--quiet", "--template=")
+    _git(temp, "fetch", "--no-tags", str(repo.resolve()), base + ":refs/heads/base")
+    _git(temp, "fetch", "--no-tags", str(bundle.resolve()), "refs/heads/proposal:refs/heads/proposal")
+    if _git(temp, "rev-list", "--parents", "-1", "refs/heads/proposal").decode().split() != [
+            candidate, base]:
+        raise PublishError("The bundled commit or its parent differs from the reviewed proposal.")
+    patch = improve_review.patch_bytes(temp, base, candidate)
+    if hashlib.sha256(patch).hexdigest() != review["patch_sha256"]:
+        raise PublishError("The bundled changes differ from the reviewed patch.")
+
+
+def _tip(client, repo, branch, *, missing=False):
+    result = client.api(f"repos/{repo}/git/ref/heads/{branch}", missing=missing)
+    if result is None and missing:
+        return None
+    if (result["ref"] != f"refs/heads/{branch}" or result["object"]["type"] != "commit"
+            or not re.fullmatch("[a-f0-9]{40}", result["object"]["sha"])):
+        raise PublishError("GitHub returned an unexpected branch reference.")
+    return result["object"]["sha"]
+
+
+def _head_repo(client, upstream, login):
+    owner, name = upstream.split("/")
+    if owner.lower() == login.lower():
+        return upstream
+    target = f"{login}/{name}"
+    fork = client.api("repos/" + target, missing=True)
+    if fork is None:
+        client.api(f"repos/{upstream}/forks", {"default_branch_only": True})
+        for delay in (1, 2, 4, 8):
+            time.sleep(delay)
+            fork = client.api("repos/" + target, missing=True)
+            if fork is not None:
+                break
+        else:
+            raise PublishError("Fork creation still pending. Wait and retry.")
+    _validate_fork(fork, target, upstream)
+    return target
+
+
+def _validate_fork(fork, target, upstream):
+    if (fork["full_name"].lower() != target.lower() or fork["fork"] is not True
+            or fork["parent"]["full_name"].lower() != upstream.lower()
+            or type(fork["private"]) is not bool or fork["private"] is not fork["parent"]["private"]):
+        raise PublishError(f"Expected a direct fork of {upstream} with matching visibility at {target}.")
+
+
+def _proposal(review, agent, login):
+    # Use only IDs, digests and host metrics. Agent-written prose remains in the diff.
+    rules = []
+    for change in ("added", "modified", "removed"):
+        ids = review["rules"][change]
+        if not isinstance(ids, list) or not all(re.fullmatch(r"R[0-9]{3,6}", rid) for rid in ids):
+            raise PublishError("Invalid reviewed rule IDs.")
+        rules.append(f"- {change.title()}  " + (", ".join(ids) or "none"))
+    base, candidate = review["base_commit"], review["candidate_commit"]
+    tier, n = review["tier"], review["total_cases"]
+    counts = [review[key] for key in ("wins", "ties", "losses")]
+    if not all(type(v) is int and v >= 0 for v in counts) or sum(counts) != n:
+        raise PublishError("Invalid paired counts.")
+    title = f"Improve rule-based predictions on {tier} development cases ({review['delta']:+.6f})"
+    body = [
+        "## Starting point", "",
+        f"Submitted by `{login}` with Harbor agent `{agent}`. The agent proposed the rule changes.",
+        f"Based on community commit `{base}`. Reviewed candidate `{candidate}`.",
+        f"Patch SHA-256 `{review['patch_sha256']}`.", "",
+        "## Rule changes", "", *rules, "",
+        "See `submission/RULES.md` and `rules/catalog.json` for assumptions, limitations and sources.",
+        "", "## Public development evidence", "",
+        "| Tier | Mean fixed TM-score | Valid on both sides | Wins / ties / losses | Median runtime |",
+        "| --- | --- | --- | --- | --- |",
+        f"| {tier} · {n} | {review['base_score']:.6f} → {review['candidate_score']:.6f} | 100% | "
+        f"{counts[0]} / {counts[1]} / {counts[2]} | {review['base_median_runtime_sec']:.3f}s → "
+        f"{review['candidate_median_runtime_sec']:.3f}s |", "",
+        f"`python3 tools/compare.py --base {base} --candidate {candidate} --tier {tier} --out build/recheck`",
+        "", "The host compared the two commits above. Check the proposed merge separately in Actions.",
+        "Review the rule explanations, attribution, licensing and regressions before merging.",
+        "Revert this change if it introduces regressions.",
+    ]
+    return title, "\n".join(body)
+
+
+def publish(repo: Path, review: dict, *, bundle: Path, agent: str,
+            upstream="zhoubay/hack-af", client=None) -> dict:
+    """Accept only a fresh in-memory host review. No agent reports or cached approvals."""
+    try:
+        if (not re.fullmatch(_LOGIN + r"/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}", upstream)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ /:+-]{0,99}", agent)):
+            raise PublishError("Expected a GitHub owner/repository and a short agent name.")
+        if review["eligible"] is not True or not improve_review.eligible(review):
+            raise PublishError("A passing extended or full host review is required.")
+        with TemporaryDirectory(prefix="hack-af-publish-") as directory:
+            temp = Path(directory)
+            _verify_bundle(repo, bundle, temp, review)
+            return _submit(client or GitHub(), temp, review, upstream, agent)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise PublishError("Invalid host review or unexpected GitHub response.") from None
+
+
+def _submit(client, temp, review, upstream, agent):
+    base, candidate = review["base_commit"], review["candidate_commit"]
+    branch = "harbor/" + candidate
+    pulls = f"repos/{upstream}/pulls"
+
+    def check_dev():
+        if _tip(client, upstream, dev_branch.TARGET) != base:
+            raise PublishError("Upstream dev moved. Review again against the new base.")
+
+    login = client.api("user")["login"]
+    if not re.fullmatch(_LOGIN, login):
+        raise PublishError("Expected a GitHub user login.")
+    title, body = _proposal(review, agent, login)
+    check_dev()
+    head_repo = _head_repo(client, upstream, login)
+    head = f"{login}:{branch}"
+    prior = client.api(pulls + "?" + urlencode({"head": head, "base": dev_branch.TARGET, "state": "all"}))
+    if not isinstance(prior, list) or len(prior) > 1:
+        raise PublishError("Unexpected results looking up the PR. Check it manually.")
+    tip = _tip(client, head_repo, branch, missing=True)
+    if tip is None and not prior:
+        check_dev()
+        client.push(temp, head_repo, branch, candidate)
+        tip = _tip(client, head_repo, branch)
+    if tip != candidate:
+        raise PublishError("The topic branch changed or disappeared. Refusing to overwrite it.")
+    check_dev()
+    pr = prior[0] if prior else client.api(pulls, {
+        "base": dev_branch.TARGET, "head": branch if head_repo == upstream else head,
+        "title": title, "body": body, "maintainer_can_modify": False,
+    })
+    number = pr["number"]
+    if (pr["state"] != "open" or type(number) is not int or number < 1
+            or pr["base"]["repo"]["full_name"].lower() != upstream.lower()
+            or pr["base"]["ref"] != dev_branch.TARGET or pr["base"]["sha"] != base
+            or pr["head"]["repo"]["full_name"].lower() != head_repo.lower()
+            or pr["head"]["ref"] != branch or pr["head"]["sha"] != candidate):
+        raise PublishError("Closed or mismatched PR. Inspect the branch and PR before retrying.")
+    return {"url": f"https://github.com/{upstream}/pull/{number}", "number": number,
+            "head_repo": head_repo, "branch": branch, "base_branch": dev_branch.TARGET,
+            "base": base, "candidate": candidate,
+            "created": not prior}

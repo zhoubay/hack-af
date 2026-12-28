@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from tools import evidence, lineage, paired, revisions, rules, tiers, timeline
+from tools import evidence, leaderboard, lineage, paired, revisions, rules, tiers, timeline
 
 LEDGER = Path("records/evidence")
 # Keep the original 12-case filenames and use one canonical path per size.
@@ -96,7 +96,7 @@ def _classify(row, receipt, size, panels):
     old = track["best"]
     if old is not None:
         result["delta"] = result["score"] - old
-    if result["valid_rate"] == 1 and (old is None or result["score"] > old + 1e-12):
+    if result["valid_rate"] == 1 and (old is None or result["score"] > old + leaderboard.TIE_TOLERANCE):
         result["kind"] = "baseline" if old is None else "record"
         result["number"] = len(track["records"])
         track["records"].append(row["commit"])
@@ -181,8 +181,11 @@ def export(history, out):
     if out.is_symlink() or out.exists() and not out.is_dir():
         raise ValueError("Expected a directory for generated reports")
     out.mkdir(parents=True, exist_ok=True)
+    board = leaderboard.build(history)
     files = {"history.json": _encoded(history), "history.md": markdown(history),
-             "history.html": timeline.render(history)}
+             "history.html": timeline.render(history, board),
+             "leaderboard.json": _encoded(board),
+             "leaderboard.md": leaderboard.markdown(board, _escape)}
     with TemporaryDirectory(dir=out) as tmp:
         for name, content in files.items():
             (Path(tmp) / name).write_text(content, encoding="utf-8")
@@ -211,6 +214,7 @@ def main():
             export(data, args.out)
             print(f"Revisions {len(data['versions'])} · Panels {len(data['panels'])}")
             print(args.out / "history.html")
+            print(args.out / "leaderboard.md")
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))
 

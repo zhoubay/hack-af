@@ -1,0 +1,22 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+case "${1:-}" in
+    doctor)
+        shift
+        exec "${PYTHON:-python3}" -IB "$root/tools/doctor.py" "$@"
+        ;;
+    preflight)
+        shift
+        exec "${PYTHON:-python3}" -IB "$root/tools/publish_preflight.py" "$@"
+        ;;
+    ''|-h|--help)
+        echo 'usage: hack-af {doctor,improve,preflight} ...'
+        echo '  doctor    Check the local baseline and optional trial dependencies'
+        echo '  improve   Run a Harbor trial or review an exported proposal'
+        echo '  preflight Check GitHub read access and baseline before a PR'
+        echo 'Run hack-af COMMAND --help for options.'
+        exit 0
+        ;;
+esac
+exec "${PYTHON:-python3}" -IB "$root/tools/improve.py" "$@"

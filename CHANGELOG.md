@@ -1,5 +1,31 @@
 # Changes
 
+## Contributor setup and publication checks
+
+- Added `bin/hack-af doctor` for offline setup checks and `--trial` for Harbor and Docker checks.
+- Added the read-only `bin/hack-af preflight` check for GitHub access, fork identity and the live main commit.
+- Check for a GitHub credential before starting an automatic submission run and preserve review receipts through interrupted API calls.
+- Updated both contributor guides and assigned the launcher and Harbor task templates to the maintainer in CODEOWNERS.
+
+## Harbor improvement trials
+
+- Added `bin/hack-af improve` to build a task from a fixed mainline snapshot, run a host-driven or supervised agent and review its proposal in Docker.
+- Added local multi-round experiments with verified parent commits, public ablation evidence and reproducible Git bundles.
+- Added opt-in GitHub PR submission after an independent positive result on 100 or 1,000 fully valid development cases. Maintainers retain merge control.
+
+## Harbor practice and milestone handoff
+
+- Connected the project guides to the `zhoubay/hack-af@1.0.0-rc.2` Harbor practice task.
+- Added `make milestone` to export a reviewed mainline revision and its receipt without running the submission.
+- Confirmed MIT coverage for the project's own evaluation kit. Preserved the separate notices for data and third-party software.
+
+## Community review candidate
+
+- Adopted MIT for original code and documentation, including new original contributions. Listed the practice kit and data separately in [NOTICE.md](NOTICE.md).
+- Added a first contribution walkthrough in English and Chinese, `make start`, proposal forms and a PR checklist for attribution and review.
+- Added `make leaderboard` and an offline development leaderboard to the history page. Each tier and configuration has its own rankings.
+- Documented distribution and security review, restricted the runner build context and limited the history artifact workflow to the main branch.
+
 ## Tiered public evaluation
 
 - Keep automatic PR checks at 12 cases. Maintainers can request 100 or 1,000 cases for an open PR.

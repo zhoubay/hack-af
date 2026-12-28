@@ -1,0 +1,33 @@
+name: hack-af · Freeze community milestone
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  freeze:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the selected main revision and export its submission
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse refs/remotes/origin/main)" = "$GITHUB_SHA"
+          make milestone MAIN=origin/main REVISION="$GITHUB_SHA" MILESTONE_OUT=build/milestone
+          printf 'Frozen commit `%s` for organizer review. No entry or score was submitted.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Save the ZIP and receipt together
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: hack-af-milestone-${{ github.sha }}
+          path: |
+            build/milestone/submission.zip
+            build/milestone/receipt.json
+          retention-days: 30
+          if-no-files-found: error
