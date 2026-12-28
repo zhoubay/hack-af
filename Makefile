@@ -1,5 +1,5 @@
 PYTHON ?= python3
-BASE ?= main
+BASE ?= origin/dev
 CANDIDATE ?= HEAD
 TIER ?=
 LIMIT ?=

@@ -8,7 +8,7 @@ through refactors, check the source of a table and see which rules may interact.
 
 1. Keep the rule ID when changing parameters, moving code or renaming functions.
    For a new idea, check open PRs and history, then choose an unused ID.
-   A contributor may already be testing a rule that has not reached main.
+   A contributor may already be testing a rule that has not reached `dev`.
    Preserve the old ID for a surviving rule when splitting a rule into pieces.
    Remove retired records and update their dependents. Never recycle a retired ID.
 2. Update `submission/RULES.md` and the affected catalog entries. List the PRs

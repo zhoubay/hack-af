@@ -6,8 +6,11 @@ Documentation, tests and maintenance stay visible even without measurements.
 
 ## Build the reports
 
-From a full clone on Linux run `make history`. This verifies the public kit,
-reads committed Git objects and writes five files in `build/history/`.
+In a full Linux clone, check out the latest `dev` and run `make history`.
+This verifies the public kit, reads committed Git objects from `HEAD` and
+writes five files in `build/history/`. The development timeline follows
+`dev` through its first parents. A release merge on `main` has a different
+first-parent history.
 
 | File | Use |
 | --- | --- |
@@ -82,8 +85,9 @@ Legacy score fields on each version mirror the smallest available panel.
 
 Maintainers first review the code, attribution and provenance of the result.
 Use a trusted comparison artifact, or rerun the comparison in a trusted checkout
-with a fixed pair of local Docker images. The following commands assume the
-target revision is the current HEAD and its first parent is the comparison base.
+with a fixed pair of local Docker images. Create a topic branch at the
+reviewed `dev` tip. The following commands assume that commit is the current
+`HEAD` and its first parent is the comparison base.
 Choose one tier at a time. Use a fresh output directory for each run.
 
 ```bash
@@ -108,8 +112,8 @@ esac
 git diff --cached -- records/evidence
 ```
 
-Check the selected version and report before committing. If your main branch
-requires PRs, propose this file on a separate branch and review it there.
+Check the selected version and report before committing. Open a separate
+PR from the topic branch to `dev` for this receipt.
 
 ```bash
 git commit -m "Record the reviewed public comparison for $revision"

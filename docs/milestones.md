@@ -10,6 +10,10 @@ handles intake, scoring and review separately.
 
 ## Freeze the selected revision
 
+After the maintainer merges the official `dev` branch into `main`, use the
+release merge commit on `main` to freeze the milestone. See the
+[branch policy](branch-policy.md).
+
 For the current tip, a maintainer can select **Actions → Freeze community
 milestone → Run workflow** on `main`. Download the artifact named
 `hack-af-milestone-<commit>` and extract its outer archive once. Pass the
@@ -32,7 +36,7 @@ cat build/round-one/receipt.json
 ```
 
 The example selects the current main tip. For an earlier release, use the
-full integration commit ID from the [timeline](../records/README.md) or an
+full release commit ID from `git log --first-parent origin/main` or an
 existing local tag for `REVISION`. Both annotated and lightweight tags work.
 Keep the full commit ID from the receipt even if a tag was used. The team
 can continue developing on another branch while the organizer evaluates
@@ -87,8 +91,8 @@ distribution of material.
 选择 `main`。下载 `hack-af-milestone-<提交号>`，解开外层归档一次，保留内层 ZIP 原样。
 这个流程只导出社区仓库内允许分发的材料，不访问主办方凭据或正式题。
 
-团队先选定正式参赛的主线版本。使用可信的完整克隆，获取上游最新的 `main`，
-按上方命令指定完整提交号或本地标签。合并过的 PR 请选主线合并提交。
+团队先选定正式参赛的发布版本。使用可信的完整克隆，获取上游最新的 `main`，
+按上方命令指定完整提交号或本地标签。请使用本仓库 `dev` 合入 `main` 后的发布合并提交。
 导出只读取 Git 中的文件，不会执行选手程序。输出目录必须是新目录。
 
 把 `submission.zip` 和 `receipt.json` 通过主办方指定的私有渠道一并提交。

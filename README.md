@@ -10,19 +10,26 @@ Original hack-af code and documentation, including the project's own
 evaluation kit, use the [MIT License](LICENSE.md). See [NOTICE.md](NOTICE.md)
 for data, derived tables and third-party terms. Keep private data out of Git.
 
+## Where to send changes
+
+Start a topic branch from `origin/dev` in the official repository or
+`upstream/dev` in a fork. **Open every contribution PR against
+`zhoubay/hack-af:dev`.** The release PR to `main` must come from this
+repository's own `dev` branch. See the [branch policy](docs/branch-policy.md).
+
 ## Choose a starting point
 
 **First agent run?** In a trusted clone, run `bin/hack-af doctor` to check
 the cached baseline and kit offline. For a fork with an upstream remote,
-add `--main upstream/main`. [Prepare the first trial](docs/improve.md)
+add `--branch upstream/dev`. [Prepare the first trial](docs/improve.md)
 before using model credits.
 
 | Goal | Start here | Result |
 | --- | --- | --- |
 | Improve a rule with others | [Fork and open a PR](docs/first-pr.md) | Paired feedback on 12, 100 or 1,000 development examples |
-| Ask an agent to improve the current main | [Run an improvement trial](docs/improve.md) | A tested patch and optional GitHub PR |
+| Ask an agent to build on `dev` | [Run an improvement trial](docs/improve.md) | A tested patch and optional GitHub PR |
 | Try the task in Harbor | [Dataset](https://hub.harborframework.com/datasets/zhoubay/hack-af) · [Task](https://hub.harborframework.com/tasks/zhoubay/hack-af-backbone) | A practice reward on the first 3 of the same 1,000 examples |
-| Freeze a community version | [Milestone handoff](docs/milestones.md) | A reproducible ZIP and a receipt linked to the integrated Git revision |
+| Freeze a community version | [Milestone handoff](docs/milestones.md) | A reproducible ZIP and a receipt for a `main` release |
 
 The companion dataset is `zhoubay/hack-af@1.0.0-rc.2`. Access to the
 repository, dataset and results is managed separately. You can contribute
@@ -64,7 +71,7 @@ explain how the neural model arrived at its answer.
 
 ## Follow the project
 
-Run `make leaderboard` in a full clone. Open `build/history/history.html`
+Run `make leaderboard` from `dev` in a full clone. Open `build/history/history.html`
 to follow a ranked revision to its authors and rule changes. Search by
 contributor, rule, PR or commit. Each tier and execution configuration has
 its own standings. Only integrated revisions with verified receipts and
@@ -91,19 +98,20 @@ small auditable change and a comparison with a known expected result.
 ## Compare predictions locally
 
 After committing a change, use a local Linux Docker Engine and tar. The first
-build needs registry, Debian and PyPI access. In a fork, fetch upstream first
-and set `BASE=upstream/main`. Build only from a trusted checkout.
+build needs registry, Debian and PyPI access. Fetch the latest upstream
+branch before comparing. In a fork use `git fetch upstream` and set
+`BASE=upstream/dev`. Build only from a trusted checkout.
 
 ```sh
 make setup
-make compare BASE=main CANDIDATE=HEAD TIER=quick
+make compare BASE=origin/dev CANDIDATE=HEAD TIER=quick
 cat build/comparison-quick/comparison.md
 make package ZIP=build/my-rule.zip
 ```
 
 | Tier | Cases per version | Suggested use | GitHub trigger |
 | --- | ---: | --- | --- |
-| `quick` | 12 | Catch failures and get early feedback | Automatic on PRs targeting main |
+| `quick` | 12 | Catch failures and get early feedback | Automatic on PRs targeting `dev` |
 | `extended` | 100 | Check an apparent gain on the next 88 cases | Manual |
 | `full` | 1,000 | Review a milestone on all public development cases | Manual |
 

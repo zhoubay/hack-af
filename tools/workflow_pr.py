@@ -1,4 +1,4 @@
-"""Pin an open PR to the main commit that received a manual evaluation request."""
+"""Pin an open PR to the dev commit that received a manual evaluation request."""
 from __future__ import annotations
 
 import json
@@ -29,10 +29,10 @@ def _open_pr(repo, number):
     owner_repo = base["repo"]["full_name"]
     if not isinstance(owner_repo, str) or owner_repo.lower() != repo.lower():
         raise ValueError(f"PR #{number} targets a different repository")
-    if base["ref"] != "main":
-        raise ValueError(f"PR #{number} does not target main")
+    if base["ref"] != "dev":
+        raise ValueError(f"PR #{number} does not target dev")
     if pr.get("mergeable") is False:
-        raise ValueError(f"PR #{number} cannot be merged. Check for conflicts with main.")
+        raise ValueError(f"PR #{number} cannot be merged. Check for conflicts with dev.")
     return pr
 
 
@@ -42,8 +42,10 @@ def _valid_sha(value):
 
 def resolve(env):
     """Return only verified, single-line values for GitHub Actions step outputs."""
-    if env["GITHUB_EVENT_NAME"] != "workflow_dispatch" or env["GITHUB_REF"] != "refs/heads/main":
-        raise ValueError("Dispatch this workflow on main")
+    if env["GITHUB_EVENT_NAME"] != "workflow_dispatch" or env["GITHUB_REF"] != "refs/heads/dev":
+        raise ValueError("Dispatch this workflow on dev")
+    if not _valid_sha(env["GITHUB_SHA"]):
+        raise ValueError("Expected an exact dev commit")
     number, tier = env["PR_NUMBER"], env["TIER"]
     if not re.fullmatch(r"[1-9][0-9]{0,9}", number) or tier not in ("extended", "full"):
         raise ValueError("Choose a positive PR number and either extended or full")
@@ -68,15 +70,15 @@ def resolve(env):
         raise ValueError("No current test merge. Check for conflicts or retry after GitHub updates the PR.")
     # An older PR can retain a previous base.sha even after the test merge
     # has been refreshed. Check the branch itself against the dispatch.
-    main = _api(f"repos/{repo}/git/ref/heads/main")
-    tip = main["object"]["sha"]
-    if main["ref"] != "refs/heads/main" or main["object"]["type"] != "commit" or not _valid_sha(tip):
-        raise ValueError("Expected a commit at refs/heads/main")
+    dev = _api(f"repos/{repo}/git/ref/heads/dev")
+    tip = dev["object"]["sha"]
+    if dev["ref"] != "refs/heads/dev" or dev["object"]["type"] != "commit" or not _valid_sha(tip):
+        raise ValueError("Expected a commit at refs/heads/dev")
     if tip != env["GITHUB_SHA"]:
-        raise ValueError(f"main moved to {tip[:12]} after dispatch. Start a new run on main.")
+        raise ValueError(f"dev moved to {tip[:12]} after dispatch. Start a new run on dev.")
     if base["sha"] != tip:
-        print(f"PR #{number} reports base {base['sha'][:12]}. Dispatched main is {tip[:12]}. "
-              "The proposed merge must have main and the PR head as its parents.", file=sys.stderr)
+        print(f"PR #{number} reports base {base['sha'][:12]}. Dispatched dev is {tip[:12]}. "
+              "The proposed merge must have dev and the PR head as its parents.", file=sys.stderr)
     # Checkout pins the merge object. compare.py independently checks both parents.
     return {"ref": f"refs/pull/{number}/merge", "head": head, "merge": merge, "limit": SIZES[tier]}
 

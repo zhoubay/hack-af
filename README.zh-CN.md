@@ -6,16 +6,20 @@
 
 项目自编的预测器、评测套件、工具和文档采用 [MIT 许可证](LICENSE.md)。数据、派生表、TM-align 等第三方材料见[授权与署名说明](NOTICE.md)。发现凭据或私有数据时，按[安全报告指南](SECURITY.md)私下反馈。
 
+## 分支与投稿
+
+在官方仓库从 `origin/dev` 新建工作分支，在 fork 中从 `upstream/dev` 新建工作分支。**所有社区 PR 都以 `zhoubay/hack-af` 的 `dev` 为目标。** 只有本仓库的 `dev` 可以通过发布 PR 合入 `main`。详见[分支管理说明](docs/branch-policy.md)。
+
 ## 从哪里开始
 
-**首次运行 Agent 前**，请在可信克隆中执行 `bin/hack-af doctor`，离线核对基线和开发套件。使用已设置上游的 fork 时加 `--main upstream/main`。按[起步指南](docs/improve.zh-CN.md)先跑一次无需模型的对照。
+**首次运行 Agent 前**，请在可信克隆中执行 `bin/hack-af doctor`，离线核对基线和开发套件。使用已设置上游的 fork 时加 `--branch upstream/dev`。按[起步指南](docs/improve.zh-CN.md)先跑一次无需模型的对照。
 
 | 目标 | 入口 | 结果 |
 | --- | --- | --- |
 | 接着他人的工作改规则 | [提交第一个 PR](docs/first-pr.zh-CN.md) | 对照 12、100 或 1,000 条开发样本 |
-| 让 Agent 接着主线改规则 | [运行改进任务](docs/improve.zh-CN.md) | 可复测的补丁，也可以自动提 PR |
+| 让 Agent 在 `dev` 上接力 | [运行改进任务](docs/improve.zh-CN.md) | 可复测的补丁，也可以自动提 PR |
 | 用 Harbor 练习 | [数据集](https://hub.harborframework.com/datasets/zhoubay/hack-af) · [任务](https://hub.harborframework.com/tasks/zhoubay/hack-af-backbone) | 同一开发集前 3 条的练习分 |
-| 冻结社区里程碑 | [移交指南](docs/milestones.md#中文摘要) | 生成 ZIP 和含主线提交号的回执 |
+| 冻结社区里程碑 | [移交指南](docs/milestones.md#中文摘要) | 生成 ZIP 和含 `main` 发布提交号的回执 |
 
 Harbor 数据集版本为 `zhoubay/hack-af@1.0.0-rc.2`。代码仓库、练习任务和正式榜分别管理访问权限。参加社区开发无需 Harbor 账号。PR、练习和打包均不会自动报名或写入私有榜 `blind-v1`。主办方另行组织盲评并人工审核。
 
@@ -23,9 +27,9 @@ Harbor 数据集版本为 `zhoubay/hack-af@1.0.0-rc.2`。代码仓库、练习�
 
 1. **先读一个决定。** 找到它在程序中的位置、依赖、参数来源和已知局限。比如 [R001 统计表](rules/provenance.md)可以从公开样本重新计算。
 2. **在已有提交上改一件事。** 说明想改善什么、可能损失什么，保留原作者署名。可用 AI 帮助提出和测试规则，写清工具的作用和人工判断。复现失败、补充测试和纠正文档同样有价值。
-3. **在同一批输入上对照。** 评测比较主线和拟合并版本。除均分外，一起看有效率、耗时和新增样本的表现。
+3. **在同一批输入上对照。** 评测比较 `dev` 和拟合并版本。除均分外，一起看有效率、耗时和新增样本的表现。
 
-例如 [PR #2](https://github.com/zhoubay/hack-af/pull/2) 在前 12 条上平均提高 0.002342，扩大到 100 条后下降 0.003834，在全部 1,000 条上提高 0.000466。这组开放实验说明了为什么要保留每一档的结果。它尚未进入主线开发榜。
+例如 [PR #2](https://github.com/zhoubay/hack-af/pull/2) 在前 12 条上平均提高 0.002342，扩大到 100 条后下降 0.003834，在全部 1,000 条上提高 0.000466。这组开放实验说明了为什么要保留每一档的结果。它尚未进入开发榜。
 
 ## 从序列到得分
 
@@ -37,11 +41,11 @@ Harbor 数据集版本为 `zhoubay/hack-af@1.0.0-rc.2`。代码仓库、练习�
 
 ## 查看演化历史
 
-在完整克隆中运行 `make leaderboard`，打开 `build/history/history.html`。点击榜单上的提交号可查看贡献者和规则变动，也可以按贡献者、规则编号、PR 或提交搜索。各档按评测配置分别排名，只有已集成、有已验证凭证且全部有效的版本可以排名。未评分的贡献同样保留在时间线中。Markdown 和 JSON 在同一目录。
+在完整克隆的 `dev` 分支上运行 `make leaderboard`，打开 `build/history/history.html`。点击榜单上的提交号可查看贡献者和规则变动，也可以按贡献者、规则编号、PR 或提交搜索。各档按评测配置分别排名，只有已集成、有已验证凭证且全部有效的版本可以排名。未评分的贡献同样保留在时间线中。Markdown 和 JSON 在同一目录。
 
 V0 原始导入提交在 12 条开发样例上均有效，均分 **0.180917**。同一镜像和评测配置下，首次全有效结果记为基线，后续全有效结果严格超过历史最佳才产生新纪录。不同配置分开统计。该规则只影响开发纪录，正式比赛计分不变。
 
-维护者复核 PR 报告和来源后，运行 `make record REVISION=<合并后的提交号> REPORT=<comparison.json路径>`，检查并提交新增的 `records/evidence/` 文件。重建历史只读取已经提交的证据。详见[维护者指南](records/README.md)。
+维护者复核 PR 报告和来源后，选取合入 `dev` 后的提交号，运行 `make record REVISION=<提交号> REPORT=<comparison.json路径>`，检查新增的 `records/evidence/` 文件，再单独向 `dev` 提交 PR。重建历史只读取已经提交的证据。详见[维护者指南](records/README.md)。
 
 ## 第一次接手
 
@@ -55,11 +59,11 @@ make start
 
 ## 运行公开对比
 
-首次构建需要本机 Docker、tar 和联网下载构建依赖。之后预测和评分在断网容器中进行。在 fork 里先获取上游，再将下方的 `BASE=main` 换成 `BASE=upstream/main`。
+首次构建需要本机 Docker、tar 和联网下载构建依赖。之后预测和评分在断网容器中进行。比较前先获取上游最新提交。在 fork 里运行 `git fetch upstream`，并将下方的 `BASE=origin/dev` 换成 `BASE=upstream/dev`。
 
 ```bash
 make setup
-make compare BASE=main CANDIDATE=HEAD TIER=quick
+make compare BASE=origin/dev CANDIDATE=HEAD TIER=quick
 cat build/comparison-quick/comparison.md
 make package ZIP=build/my-rule.zip
 ```
@@ -68,7 +72,7 @@ make package ZIP=build/my-rule.zip
 
 | 档位 | 每个版本的样本数 | 建议用途 | GitHub 触发方式 |
 | --- | ---: | --- | --- |
-| `quick` | 12 | 快速反馈，检查基本有效性 | 面向 main 的 PR 自动运行 |
+| `quick` | 12 | 快速反馈，检查基本有效性 | 面向 `dev` 的 PR 自动运行 |
 | `extended` | 100 | 合并前检查后续 88 条能否复现提分 | 手动 |
 | `full` | 1,000 | 里程碑版本的完整开发集对比 | 手动 |
 
@@ -76,6 +80,6 @@ make package ZIP=build/my-rule.zip
 
 三档使用同一公开索引，按样本 ID 升序取前 N 条，种子固定为 42。完整评测只需在两个版本上各跑 1,000 次。报告同时列出前 12、前 100、全部 1,000 条的累计结果，以及第 13–100、101–1,000 条的单独表现。累计结果包含前档样本，不能相加。不同区段的分差方向相反时，报告会提示复核。新增无效样本或任一版本全无有效输出仍会让检查失败。首次演练中的 0.1878 来自另一批 20 条开发留出样本，不能直接比较。
 
-维护者可在 GitHub 的 **Actions → hack-af · Compare public predictions → Run workflow** 选择 `main`，填写开放中的 PR 编号，选择 `extended` 或 `full`。评审时核对报告中的提交号，若目标分支或 PR 已更新，按新版本重跑。详见[运行和复核步骤](CONTRIBUTING.md#request-a-larger-comparison)。
+维护者可在 GitHub 的 **Actions → hack-af · Compare public predictions → Run workflow** 选择 `dev`，填写开放中的 PR 编号，选择 `extended` 或 `full`。评审时核对报告中的提交号，若目标分支或 PR 已更新，按新版本重跑。详见[运行和复核步骤](CONTRIBUTING.md#request-a-larger-comparison)。
 
 仅对正式冻结的里程碑另行盲评。社区 PR 不接触正式题、不自动报名、不写入 Harbor。提交原创代码或文档时，请确认有权按 MIT 授权，并按[贡献指南](CONTRIBUTING.md)和[署名说明](NOTICE.md)标注第三方材料。

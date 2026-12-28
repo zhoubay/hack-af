@@ -1,4 +1,4 @@
-"""Run a public Harbor improvement trial from a pinned community main."""
+"""Run a public Harbor improvement trial from a pinned community branch."""
 from __future__ import annotations
 
 import argparse
@@ -14,7 +14,7 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
-from tools import improve_publish, improve_review, improve_task, milestone, tiers
+from tools import dev_branch, improve_publish, improve_review, improve_task, milestone, tiers
 
 
 def seconds(value):
@@ -31,9 +31,10 @@ def options():
     sub = root.add_subparsers(required=True)
     p = sub.add_parser("improve", description=__doc__)
     p.add_argument("--repo", type=Path, default=ROOT)
-    p.add_argument("--main", default="origin/main", help="Remote/main to refresh, or local main")
+    p.add_argument("--branch", "--main", default=dev_branch.DEFAULT,
+                   help="Trusted remote/dev (default origin/dev) or dev. Use main only for replay.")
     p.add_argument("--no-fetch", action="store_true")
-    p.add_argument("--base", help="Require this exact main SHA")
+    p.add_argument("--base", help="Require this exact baseline SHA")
     p.add_argument("--out", type=Path, help="Fresh run directory")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--prepare-only", action="store_true")
@@ -47,11 +48,12 @@ def options():
     p.add_argument("--tier", choices=tiers.SIZES, help="Default quick, or extended with --auto-pr")
     p.add_argument("--runner-image", default="hack-af-runner:rc1")
     p.add_argument("--scorer-image", default="hack-af-scorer:rc1")
-    p.add_argument("--auto-pr", action="store_true", help="Publish a qualifying PR to zhoubay/hack-af")
+    p.add_argument("--auto-pr", action="store_true", help="Publish a qualifying PR to zhoubay/hack-af dev")
     return root
 
 
 def validate(args):
+    dev_branch.ref(args.branch, for_pr=args.auto_pr)
     if not 1 <= args.rounds <= 20:
         raise ValueError("Use 1 to 20 rounds")
     if args.rounds > 1 and (args.auto_pr or args.proposal or args.prepare_only or args.dry_run):
@@ -74,19 +76,17 @@ def validate(args):
     args.tier = args.tier or ("extended" if args.auto_pr else "quick")
 
 
-def pin(repo, main, no_fetch, expected):
-    if main != "main":
-        match = re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9_.-]*)/main", main)
-        if not match:
-            raise ValueError("Use main or a trusted remote/main")
-        if not no_fetch:
-            subprocess.run(["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null",
-                            "fetch", "--no-tags", "--no-recurse-submodules", match[1],
-                            "refs/heads/main:refs/remotes/" + main], check=True, timeout=180,
-                           stdin=subprocess.DEVNULL)
-    oid = milestone._main(repo, main)
+def pin(repo, branch, no_fetch, expected):
+    ref = dev_branch.ref(branch)
+    if "/" in branch and not no_fetch:
+        remote, name = branch.split("/")
+        subprocess.run(["git", "-C", str(repo), "-c", "core.hooksPath=/dev/null",
+                        "fetch", "--no-tags", "--no-recurse-submodules", remote,
+                        f"refs/heads/{name}:{ref}"], check=True, timeout=180,
+                       stdin=subprocess.DEVNULL)
+    oid = milestone._ref(repo, ref)
     if expected is not None and oid != expected:
-        raise ValueError("The requested main commit has changed")
+        raise ValueError("The requested baseline commit has changed")
     return oid
 
 
@@ -161,12 +161,13 @@ def read_trial(trial, base):
 
 
 def advance(repo, review_dir, result, dest):
-    """Rebuild an experimental main without touching the contributor's Git index."""
+    """Rebuild an experimental dev branch without touching the contributor's Git index."""
     candidate = result["candidate_commit"]
     dest.mkdir()
     improve_publish._verify_bundle(repo, review_dir / "candidate.bundle", dest, result)
-    improve_review._git(dest, "update-ref", "refs/heads/main", candidate)
-    if milestone._main(dest, "main") != candidate:
+    ref = dev_branch.ref(dev_branch.TARGET)
+    improve_review._git(dest, "update-ref", ref, candidate)
+    if milestone._ref(dest, ref) != candidate:
         raise ValueError("Failed to advance the temporary baseline")
     return candidate
 
@@ -176,8 +177,8 @@ def run(args):
     # Check for a host credential before a paid run. No GitHub request until
     # the independent comparison qualifies. The session never sees this client.
     publisher = improve_publish.GitHub() if args.auto_pr else None
-    repo, main = args.repo.resolve(strict=True), args.main
-    base = pin(repo, main, args.no_fetch, args.base)
+    repo, branch = args.repo.resolve(strict=True), args.branch
+    base = pin(repo, branch, args.no_fetch, args.base)
     out = (args.out or ROOT / "build" / ("i-" + uuid.uuid4().hex[:10])).absolute()
     if out.exists() or out.is_symlink() or out.resolve().is_relative_to((repo / "submission").resolve()):
         raise ValueError("Use a new output directory outside submission/")
@@ -199,7 +200,7 @@ def run(args):
             proposal = args.proposal
             check = None
             if not proposal:
-                improve_task.build(repo, base, task, main=main)
+                improve_task.build(repo, base, task, main=branch)
                 if index > 1:
                     last = records[-2]
                     summary_keys = ("base_commit", "candidate_commit", "status", "delta", "next_base")
@@ -233,7 +234,7 @@ def run(args):
             if index < args.rounds and result["status"] == "improved":
                 dest = Path(tmp) / str(index)
                 base = advance(repo, evidence, result, dest)
-                repo, main = dest, "main"
+                repo, branch = dest, dev_branch.TARGET
                 row["next_base"] = base
             save(work / "round.json", row)
     save(out / "run.json", summary)

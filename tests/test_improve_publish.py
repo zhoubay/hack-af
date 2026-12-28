@@ -5,6 +5,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
+from urllib.parse import parse_qs, urlsplit
 
 from tools import improve_publish as publish
 from tools import improve_review
@@ -17,7 +18,7 @@ class OfflineGitHub:
     def __init__(self, remote, base, login="owner"):
         self.login = login
         self.remote = remote
-        self.main = base
+        self.dev = base
         self.fork = None
         self.pr = None
         self.writes = []
@@ -27,7 +28,7 @@ class OfflineGitHub:
         self.writes.append(("push", head_repo))
         publish._git(repo, "push", str(self.remote), f"{candidate}:refs/heads/{branch}")
         if self.move_after_push:
-            self.main = "a" * 40
+            self.dev = "a" * 40
 
     def api(self, path, data=None, *, missing=False):
         if path == "user":
@@ -43,7 +44,7 @@ class OfflineGitHub:
             branch = path.split("/git/ref/heads/")[1]
             ref = "refs/heads/" + branch
             try:
-                sha = self.main if branch == "main" else publish._git(
+                sha = self.dev if branch == "dev" else publish._git(
                     self.remote, "rev-parse", "--verify", ref).decode().strip()
             except publish.PublishError:
                 if missing:
@@ -51,6 +52,8 @@ class OfflineGitHub:
                 raise
             return {"ref": ref, "object": {"type": "commit", "sha": sha}}
         if path.startswith(f"repos/{UPSTREAM}/pulls?"):
+            if parse_qs(urlsplit(path).query).get("base") != ["dev"]:
+                raise AssertionError(path)
             return [self.pr] if self.pr else []
         if path == f"repos/{UPSTREAM}/pulls":
             self.writes.append(("pr", data))
@@ -58,7 +61,7 @@ class OfflineGitHub:
             sha = publish._git(self.remote, "rev-parse", "refs/heads/" + branch).decode().strip()
             self.pr = {
                 "number": 7, "state": "open",
-                "base": {"repo": {"full_name": UPSTREAM}, "ref": "main", "sha": self.main},
+                "base": {"repo": {"full_name": UPSTREAM}, "ref": data["base"], "sha": self.dev},
                 "head": {"repo": {"full_name": f"{self.login}/hack-af"}, "ref": branch, "sha": sha},
             }
             return self.pr
@@ -77,12 +80,12 @@ class PublishTests(unittest.TestCase):
         publish._git(self.repo, "symbolic-ref", "HEAD", "refs/heads/proposal")
         publish._git(self.root, "init", "--bare", "--quiet", "--template=", str(self.remote))
         self.base = self.commit("base")
-        publish._git(self.repo, "branch", "main", self.base)
+        publish._git(self.repo, "branch", "dev", self.base)
         self.candidate = self.commit("proposal")
         publish._git(self.repo, "bundle", "create", str(self.bundle), "refs/heads/proposal", "^" + self.base)
         self.source = self.root / "checkout"
         publish._git(self.root, "init", "--bare", "--quiet", "--template=", str(self.source))
-        publish._git(self.source, "fetch", str(self.repo), self.base + ":refs/heads/main")
+        publish._git(self.source, "fetch", str(self.repo), self.base + ":refs/heads/dev")
         digest = hashlib.sha256(improve_review.patch_bytes(self.repo, self.base, self.candidate)).hexdigest()
         self.review = {
             "eligible": True, "status": "improved", "tier": "extended", "total_cases": 100,
@@ -115,6 +118,8 @@ class PublishTests(unittest.TestCase):
         self.assertEqual([kind for kind, _ in self.client.writes], ["push", "pr"])
         data = self.client.writes[-1][1]
         self.assertEqual(data["head"], "harbor/" + self.candidate)
+        self.assertEqual(data["base"], "dev")
+        self.assertEqual(result["base_branch"], "dev")
         for field in ("Agent / v1", "R001", "65 / 10 / 25", "0.125000", self.base, self.candidate):
             self.assertIn(field, data["body"])
         self.assertNotIn("secret", data["body"])
@@ -125,12 +130,13 @@ class PublishTests(unittest.TestCase):
     def test_fork_then_retry_after_interruption(self, clock):
         self.client.login = "alice"
         self.client.move_after_push = True
-        with self.assertRaisesRegex(publish.PublishError, "main moved"):
+        with self.assertRaisesRegex(publish.PublishError, "dev moved"):
             self.submit()
-        self.client.main = self.base
+        self.client.dev = self.base
         self.assertEqual(self.submit()["head_repo"], "alice/hack-af")
         self.assertEqual([kind for kind, _ in self.client.writes], ["fork", "push", "pr"])
         self.assertEqual(self.client.writes[-1][1]["head"], "alice:harbor/" + self.candidate)
+        self.assertEqual(self.client.writes[-1][1]["base"], "dev")
         clock.sleep.assert_called_once_with(1)
 
     def test_invalid_review_or_wrong_bundle_before_network(self):
@@ -145,11 +151,11 @@ class PublishTests(unittest.TestCase):
             self.submit()
         self.client.api.assert_not_called()
 
-    def test_stale_main_unrelated_fork_or_changed_visibility(self):
-        self.client.main = "a" * 40
-        with self.assertRaisesRegex(publish.PublishError, "main moved"):
+    def test_stale_dev_unrelated_fork_or_changed_visibility(self):
+        self.client.dev = "a" * 40
+        with self.assertRaisesRegex(publish.PublishError, "dev moved"):
             self.submit()
-        self.client.main = self.base
+        self.client.dev = self.base
         self.client.login = "alice"
         for owner, visibility in (("other/hack-af", True), (UPSTREAM, False)):
             self.client.fork = {"fork": True, "private": visibility, "full_name": "alice/hack-af",
@@ -157,6 +163,13 @@ class PublishTests(unittest.TestCase):
             with self.assertRaisesRegex(publish.PublishError, "direct fork"):
                 self.submit()
         self.assertEqual(self.client.writes, [])
+
+    def test_main_pr_must_never_be_reused_even_when_sha_matches(self):
+        self.submit()
+        self.client.pr["base"]["ref"] = "main"
+        with self.assertRaisesRegex(publish.PublishError, "mismatched"):
+            self.submit()
+        self.assertEqual([kind for kind, _ in self.client.writes], ["push", "pr"])
 
     def test_never_overwrite_or_reopen(self):
         result = self.submit()

@@ -1,4 +1,4 @@
-# Review boundaries for the contest maintainer. Enforce separately on main.
+# Review ownership for both dev and main. Merge rights are set in repository rulesets.
 /.github/             @zhoubay
 /benchmark/           @zhoubay
 /benchmark.sha256     @zhoubay

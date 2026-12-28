@@ -7,6 +7,9 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+from tools import dev_branch
 
 
 def probe(*command):
@@ -35,7 +38,7 @@ def sqlite_available():
     return hasattr(sqlite3.Connection, "deserialize")
 
 
-def check(main, trial):
+def check(branch, trial):
     errors = []
 
     def require(ok, label, remedy):
@@ -45,18 +48,13 @@ def check(main, trial):
 
     require(sys.version_info >= (3, 11) and sqlite_available(),
             "Python 3.11+ with SQLite deserialize", "Select a compatible Python interpreter.")
-    if main == "main":
-        ref = "refs/heads/main"
-    elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/main", main):
-        ref = "refs/remotes/" + main
-    else:
-        raise ValueError("Choose main or remote/main, for example upstream/main")
+    ref = dev_branch.ref(branch)
     oid = probe("git", "--no-replace-objects", "show-ref", "--verify", "--hash", ref)
     found = bool(re.fullmatch("[0-9a-f]{40}", oid or ""))
-    require(found, f"Cached {main}" + (f" {oid}" if found else ""),
+    require(found, f"Cached {branch}" + (f" {oid}" if found else ""),
             "Check Git and the selected branch. Fetch your trusted remote first.")
-    if main == "origin/main" and "upstream" in (probe("git", "remote") or "").splitlines():
-        print("NOTE  For a fork with the project at upstream, use --main upstream/main.")
+    if branch == dev_branch.DEFAULT and "upstream" in (probe("git", "remote") or "").splitlines():
+        print("NOTE  For a fork with the project at upstream, use --branch upstream/dev.")
     require(probe("sha256sum", "-c", "--quiet", "benchmark.sha256") is not None,
             "Public kit checksums", "Check GNU coreutils and run make kit in a trusted checkout.")
     if trial:
@@ -83,20 +81,21 @@ def check(main, trial):
     if errors:
         print("See docs/improve.md or docs/improve.zh-CN.md for setup steps.")
     elif trial:
-        print(f"Next  bin/hack-af improve --main {main} --agent oracle")
+        print(f"Next  bin/hack-af improve --branch {branch} --agent oracle")
     else:
-        print(f"Next  bin/hack-af improve --main {main} --no-fetch --prepare-only")
+        print(f"Next  bin/hack-af improve --branch {branch} --no-fetch --prepare-only")
     return 1 if errors else 0
 
 
 def main():
     parser = argparse.ArgumentParser(prog="hack-af doctor", description=__doc__)
-    parser.add_argument("--main", default="origin/main", help="Cached remote/main or local main")
+    parser.add_argument("--branch", "--main", default=dev_branch.DEFAULT,
+                        help="Cached remote/dev (default origin/dev) or dev. Use main only for replay.")
     parser.add_argument("--trial", action="store_true",
                         help="Also check Harbor, the configured Docker service and local images")
     args = parser.parse_args()
     try:
-        return check(args.main, args.trial)
+        return check(args.branch, args.trial)
     except ValueError as exc:
         parser.error(str(exc))
 

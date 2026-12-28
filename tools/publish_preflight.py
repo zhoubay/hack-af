@@ -1,4 +1,4 @@
-"""Check GitHub reads and the pinned main for --auto-pr, without attempting writes."""
+"""Check GitHub reads and the pinned dev branch for --auto-pr, without attempting writes."""
 from __future__ import annotations
 
 import argparse
@@ -10,21 +10,16 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
-from tools import improve_publish as publish
+from tools import dev_branch, improve_publish as publish
 
 UPSTREAM = "zhoubay/hack-af"
 SHA = re.compile("[a-f0-9]{40}")
 
 
-def _local_main(repo, name):
-    if name == "main":
-        ref = "refs/heads/main"
-    elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/main", name):
-        ref = "refs/remotes/" + name
-    else:
-        raise ValueError
-    oid = publish._git(repo, "rev-parse", "--verify", ref + "^{commit}").decode().strip()
-    if not SHA.fullmatch(oid):
+def _local_dev(repo, name):
+    ref = dev_branch.ref(name, for_pr=True)
+    oid = publish._git(repo, "show-ref", "--verify", "--hash", ref).decode().strip()
+    if not SHA.fullmatch(oid) or publish._git(repo, "cat-file", "-t", oid).strip() != b"commit":
         raise ValueError
     return oid
 
@@ -35,11 +30,12 @@ def _repository(data, expected):
             and data["archived"] is False and data["disabled"] is False)
 
 
-def inspect(repo, *, main="origin/main", base=None, client=None):
+def inspect(repo, *, main=dev_branch.DEFAULT, base=None, client=None):
     """Only return known labels, booleans and validated commit IDs. No host paths or user data."""
     result = {
-        "status": "blocked", "upstream": UPSTREAM, "local_main": None, "remote_main": None,
-        "identity_read": False, "upstream_read": False, "main_matches": None,
+        "status": "blocked", "upstream": UPSTREAM, "base_branch": dev_branch.TARGET,
+        "local_dev": None, "remote_dev": None,
+        "identity_read": False, "upstream_read": False, "dev_matches": None,
         "pull_requests_read": False, "target": None, "account_push_role": None,
         "branch_write": "unverified", "pull_request_write": "unverified",
         "fork_creation": "unverified",
@@ -48,11 +44,11 @@ def inspect(repo, *, main="origin/main", base=None, client=None):
     def stop(reason):
         return dict(result, reason=reason)
 
-    step = "local_main"
+    step = "local_dev"
     try:
-        local = result["local_main"] = _local_main(repo, main)
+        local = result["local_dev"] = _local_dev(repo, main)
         if base is not None and base != local:
-            return stop("requested_base_differs_from_local_main")
+            return stop("requested_base_differs_from_local_dev")
 
         # Use the same auth and API transport as the publisher, never its write paths.
         if client is None:
@@ -72,14 +68,14 @@ def inspect(repo, *, main="origin/main", base=None, client=None):
         if not _repository(upstream, UPSTREAM):
             return stop("upstream_mismatch_or_inactive")
         result["upstream_read"] = True
-        step = "remote_main"
-        remote = result["remote_main"] = publish._tip(client, UPSTREAM, "main")
-        result["main_matches"] = local == remote
+        step = "remote_dev"
+        remote = result["remote_dev"] = publish._tip(client, UPSTREAM, dev_branch.TARGET)
+        result["dev_matches"] = local == remote
         if local != remote:
-            return stop("stale_local_main")
+            return stop("stale_local_dev")
 
         step = "pull_requests"
-        if not isinstance(client.api(f"repos/{UPSTREAM}/pulls?base=main&per_page=1"), list):
+        if not isinstance(client.api(f"repos/{UPSTREAM}/pulls?base={dev_branch.TARGET}&per_page=1"), list):
             return stop("invalid_pull_list")
         result["pull_requests_read"] = True
 
@@ -122,11 +118,11 @@ def inspect(repo, *, main="origin/main", base=None, client=None):
 
 def main():
     parser = argparse.ArgumentParser(prog="hack-af preflight", description=__doc__)
-    parser.add_argument("--main", default="origin/main",
-                        help="Local main or a previously fetched remote/main, e.g. upstream/main")
-    parser.add_argument("--base", help="Require this exact main commit (40 lowercase hex digits)")
+    parser.add_argument("--branch", "--main", default=dev_branch.DEFAULT,
+                        help="Cached remote/dev (default origin/dev) or local dev")
+    parser.add_argument("--base", help="Require this exact dev commit (40 lowercase hex digits)")
     args = parser.parse_args()
-    report = inspect(ROOT, main=args.main, base=args.base)
+    report = inspect(ROOT, main=args.branch, base=args.base)
     print(json.dumps(report, indent=2))
     return 0 if report["status"] == "read_checks_passed" else 1
 

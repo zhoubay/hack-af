@@ -1,4 +1,4 @@
-"""Build a local Harbor improvement task against an exact trusted main commit."""
+"""Build a local Harbor improvement task against an exact trusted branch tip."""
 from __future__ import annotations
 
 import argparse
@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "benchmark"), str(ROOT)]
 from evaluator.cases import digest
 from evaluator.submission import freeze_submission
-from tools import milestone, revisions, rules, tiers
+from tools import dev_branch, milestone, revisions, rules, tiers
 
 
 # Only the reviewed predictor, catalog and selected documentation come from --repo.
@@ -71,11 +71,11 @@ def _reserved_tests(repo: Path, base: str) -> list[str]:
                   if re.fullmatch(rb"tests/test_[A-Za-z0-9_]+\.py", raw, re.IGNORECASE))
 
 
-def build(repo: Path, base: str, out: Path, *, main: str = "origin/main") -> dict:
+def build(repo: Path, base: str, out: Path, *, main: str = dev_branch.DEFAULT) -> dict:
     """Create a self-contained Harbor task. No Git checkout or network required."""
-    if (not re.fullmatch(r"[0-9a-f]{40}", base)
-            or base != milestone._main(repo, main)):
-        raise ValueError("Provide the full current commit ID of the trusted main branch")
+    ref = dev_branch.ref(main)
+    if not re.fullmatch(r"[0-9a-f]{40}", base) or base != milestone._ref(repo, ref):
+        raise ValueError("Provide the full current commit ID of the trusted branch")
     if out.exists() or out.is_symlink() or out.resolve().is_relative_to((repo / "submission").resolve()):
         raise ValueError("Choose a new output directory outside submission/")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -112,8 +112,8 @@ def build(repo: Path, base: str, out: Path, *, main: str = "origin/main") -> dic
             "tier": "quick", "limit": limit, "seed": 42,
         }
         _write(env / "base.json", (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode())
-        if milestone._main(repo, main) != base:
-            raise ValueError("Trusted main moved during task generation")
+        if milestone._ref(repo, ref) != base:
+            raise ValueError("Trusted branch moved during task generation")
         task.rename(out)
     return manifest
 
@@ -121,12 +121,13 @@ def build(repo: Path, base: str, out: Path, *, main: str = "origin/main") -> dic
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, default=ROOT)
-    parser.add_argument("--main", default="origin/main", help="Trusted main or remote/main branch")
+    parser.add_argument("--branch", "--main", default=dev_branch.DEFAULT,
+                        help="Trusted remote/dev (default origin/dev) or dev. Use main only for replay.")
     parser.add_argument("--base", required=True, help="Exact commit ID of that branch")
     parser.add_argument("--out", required=True, type=Path, help="New task directory")
     args = parser.parse_args()
     try:
-        manifest = build(args.repo, args.base, args.out, main=args.main)
+        manifest = build(args.repo, args.base, args.out, main=args.branch)
     except (ValueError, OSError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))
     print(json.dumps(manifest, sort_keys=True, indent=2))

@@ -13,7 +13,7 @@ git clone git@github.com:YOUR-NAME/hack-af.git
 cd hack-af
 git remote add upstream git@github.com:zhoubay/hack-af.git
 git fetch upstream
-git switch --no-track -c docs/r006-scope upstream/main
+git switch --no-track -c docs/r006-scope upstream/dev
 git rev-parse HEAD
 make start
 ```
@@ -34,7 +34,7 @@ git diff -- rules/catalog.json
 git add rules/catalog.json
 git diff --cached --check
 git commit -m "Clarify how to review the limits of R006"
-make review BASE=upstream/main CANDIDATE=HEAD OUT=build/review-01
+make review BASE=upstream/dev CANDIDATE=HEAD OUT=build/review-01
 make package ZIP=build/r006.zip
 ```
 
@@ -51,17 +51,17 @@ make package ZIP=build/r006.zip
 ```sh
 git fetch upstream
 git show --stat COMMIT
-git merge-base --is-ancestor COMMIT upstream/main &&
+git merge-base --is-ancestor COMMIT upstream/dev &&
     git switch --no-track -c work/next-rule COMMIT
 ```
 
-如果对方的 PR 还未合入，先与作者协调，审查分支后再运行其中的代码。提交前分别与起点、最新主线做对照。
+如果对方的 PR 还未合入，先与作者协调，审查分支后再运行其中的代码。提交前分别与起点、最新的 `upstream/dev` 做对照。
 
 若要本地评分，使用装有 tar 的专用 Linux amd64 Docker 主机，首次构建需要联网。只从可信版本运行构建与评测命令。
 
 ```sh
 make setup
-make compare BASE=upstream/main CANDIDATE=HEAD TIER=quick OUT=build/quick-01
+make compare BASE=upstream/dev CANDIDATE=HEAD TIER=quick OUT=build/quick-01
 cat build/quick-01/comparison.md
 ```
 
@@ -71,10 +71,10 @@ cat build/quick-01/comparison.md
 
 ```sh
 git fetch upstream
-git diff --stat upstream/main...HEAD
+git diff --stat upstream/dev...HEAD
 git push -u origin HEAD
 ```
 
-向 `zhoubay/hack-af` 的 `main` 发起 PR。按[模板](../.github/pull_request_template.md)写明起点、引用的工作、人工决策、AI 参与范围、验证方法和代价。不要提交密钥、私有数据、ZIP 或构建产物。检查失败时，在 **Public paired evaluation** 中展开第一个失败步骤。若合并预览已过期，和维护者协调同步来源分支，再检查一次差异。
+发起 PR 时，请确认目标仓库为 `zhoubay/hack-af`，目标分支为 **`dev`**。按[模板](../.github/pull_request_template.md)写明起点、引用的工作、人工决策、AI 参与范围、验证方法和代价。不要提交密钥、私有数据、ZIP 或构建产物。检查失败时，在 **Public paired evaluation** 中展开第一个失败步骤。若合并预览已过期，和维护者协调同步来源分支，再检查一次差异。
 
 合并后用 `git fetch upstream` 获取新版本。[开发榜](../records/README.md)依据已合入版本的审核凭证排名。正式比赛报名和盲评由主办方另行组织。

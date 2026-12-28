@@ -1,0 +1,36 @@
+name: hack-af · Promote dev
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  promotion:
+    name: Require dev promotion
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # Fail inside the job. A skipped job can satisfy a required check.
+      # Read only GitHub metadata, without checking out or running proposed code.
+      - name: Verify the source repository, branch and live commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          BASE_REPO_ID: ${{ github.event.pull_request.base.repo.id }}
+          SOURCE: ${{ github.event.pull_request.head.ref }}
+          TARGET: ${{ github.event.pull_request.base.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$TARGET" != main || "$SOURCE" != dev || -z "$BASE_REPO_ID" || "$HEAD_REPO_ID" != "$BASE_REPO_ID" ]]; then
+            echo "::error::Open community PRs against dev. Only this repository's dev branch can promote to main."
+            exit 1
+          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)" = "$HEAD_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$BASE_SHA"
+          echo "Verified dev $HEAD_SHA for promotion to main $BASE_SHA."

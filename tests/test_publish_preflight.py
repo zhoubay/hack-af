@@ -26,9 +26,9 @@ class Reads:
         self.values = {
             "user": {"login": login, "email": "never-return@example.invalid"},
             f"repos/{UPSTREAM}": repository(UPSTREAM),
-            f"repos/{UPSTREAM}/git/ref/heads/main": {
-                "ref": "refs/heads/main", "object": {"type": "commit", "sha": base}},
-            f"repos/{UPSTREAM}/pulls?base=main&per_page=1": [{"title": "sensitive PR title"}],
+            f"repos/{UPSTREAM}/git/ref/heads/dev": {
+                "ref": "refs/heads/dev", "object": {"type": "commit", "sha": base}},
+            f"repos/{UPSTREAM}/pulls?base=dev&per_page=1": [{"title": "sensitive PR title"}],
         }
         self.calls = []
 
@@ -49,11 +49,11 @@ class PreflightTests(unittest.TestCase):
         self.root = Path(tmp.name)
         git = checks.publish._git
         git(self.root, "init", "--quiet", "--template=")
-        git(self.root, "symbolic-ref", "HEAD", "refs/heads/main")
+        git(self.root, "symbolic-ref", "HEAD", "refs/heads/dev")
         git(self.root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
             "commit", "-qm", "fixture", "--allow-empty")
         self.base = git(self.root, "rev-parse", "HEAD").decode().strip()
-        git(self.root, "update-ref", "refs/remotes/origin/main", self.base)
+        git(self.root, "update-ref", "refs/remotes/origin/dev", self.base)
         self.client = Reads(self.base, "ZhouBay")
 
     def report(self, **kwargs):
@@ -63,7 +63,10 @@ class PreflightTests(unittest.TestCase):
         report = self.report()
         self.assertEqual(report["status"], "read_checks_passed")
         self.assertEqual(report["target"], "upstream")
-        self.assertTrue(report["main_matches"])
+        self.assertTrue(report["dev_matches"])
+        self.assertEqual(report["base_branch"], "dev")
+        self.assertEqual(report["remote_dev"], self.base)
+        self.assertEqual(report["local_dev"], self.base)
         self.assertTrue(report["account_push_role"])
         self.assertEqual(report["branch_write"], "unverified")
         self.assertEqual(report["pull_request_write"], "unverified")
@@ -82,24 +85,34 @@ class PreflightTests(unittest.TestCase):
             self.assertEqual(checks.main(), 1)
             report = json.loads(out.getvalue())
             self.assertEqual(report["status"], "blocked")
-            self.assertIsNone(report["main_matches"])
+            self.assertIsNone(report["dev_matches"])
             self.assertIn("GH_TOKEN", report["reason"])
             connect.assert_not_called()
 
-    def test_malformed_and_stale_main(self):
-        for name in ("HEAD", "--help", "unknown/main", "origin/another"):
+    def test_malformed_and_stale_dev(self):
+        checks.publish._git(self.root, "update-ref", "refs/remotes/origin/main", self.base)
+        checks.publish._git(self.root, "update-ref", "refs/heads/main", self.base)
+        for name in ("main", "origin/main", "HEAD", "--help", "unknown/dev", "origin/another"):
             self.assertEqual(self.report(main=name)["status"], "blocked")
         self.assertEqual(self.report(base="f" * 40)["status"], "blocked")
         self.assertEqual(self.client.calls, [])
-        tip = self.client.values[f"repos/{UPSTREAM}/git/ref/heads/main"]
+        tip = self.client.values[f"repos/{UPSTREAM}/git/ref/heads/dev"]
         tip["object"]["sha"] = "0" * 40
-        self.assertFalse(self.report(main="main")["main_matches"])
+        self.assertFalse(self.report(main="dev")["dev_matches"])
         self.assertFalse(any("pulls" in path for path in self.client.calls))
         tip["object"]["sha"] = "malformed"
-        self.assertEqual(self.report()["reason"], "remote_main_check_failed")
+        self.assertEqual(self.report()["reason"], "remote_dev_check_failed")
+
+    def test_dev_ref_requires_a_commit_before_api_lookup(self):
+        git = checks.publish._git
+        tree = git(self.root, "rev-parse", "HEAD^{tree}").decode().strip()
+        git(self.root, "update-ref", "refs/remotes/upstream/dev", tree)
+        git(self.root, "update-ref", "refs/tags/upstream/dev", self.base)
+        self.assertEqual(self.report(main="upstream/dev")["reason"], "local_dev_invalid")
+        self.assertEqual(self.client.calls, [])
 
     def test_api_errors_report_stage_and_http_status_without_private_details(self):
-        self.client.values[f"repos/{UPSTREAM}/pulls?base=main&per_page=1"] = (
+        self.client.values[f"repos/{UPSTREAM}/pulls?base=dev&per_page=1"] = (
             checks.publish.PublishError("sensitive error HTTP 403."))
         report = self.report()
         self.assertEqual(report["reason"], "pull_requests_check_failed")

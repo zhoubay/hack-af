@@ -21,7 +21,7 @@ class FlowTests(unittest.TestCase):
         self.repo = self.tmp / "repo"
         self.repo.mkdir()
         self.git("init", "--quiet", "--template=")
-        self.git("symbolic-ref", "HEAD", "refs/heads/main")
+        self.git("symbolic-ref", "HEAD", "refs/heads/dev")
         for folder in ("submission", "rules"):
             shutil.copytree(improve.ROOT / folder, self.repo / folder)
         self.git("add", "submission", "rules")
@@ -37,7 +37,7 @@ class FlowTests(unittest.TestCase):
 
     def args(self, *args):
         return improve.options().parse_args([
-            "improve", "--repo", str(self.repo), "--main", "main", "--out", str(self.out), *args])
+            "improve", "--repo", str(self.repo), "--branch", "dev", "--out", str(self.out), *args])
 
     def call(self, *args):
         with redirect_stdout(io.StringIO()):
@@ -55,7 +55,36 @@ class FlowTests(unittest.TestCase):
             with self.subTest(flags=flags), self.assertRaises(ValueError):
                 self.call(*flags)
         self.assertFalse(self.out.exists())
-        self.assertEqual(improve.pin(self.repo, "main", False, self.base), self.base)
+        self.assertEqual(improve.pin(self.repo, "dev", False, self.base), self.base)
+
+    def test_default_branch_and_fetch_ignore_other_refs(self):
+        args = improve.options().parse_args(["improve", "--prepare-only"])
+        self.assertEqual(args.branch, "origin/dev")
+        self.git("branch", "main", self.base)
+        self.git("commit", "--allow-empty", "-qm", "updated dev")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("remote", "add", "origin", str(self.repo))
+        self.git("update-ref", "refs/tags/origin/dev", self.base)
+        self.git("update-ref", "refs/tags/refs/remotes/origin/dev", self.base)
+        self.assertEqual(improve.pin(self.repo, args.branch, False, tip), tip)
+        self.assertEqual(improve.pin(self.repo, args.branch, True, tip), tip)
+        self.assertEqual(improve.pin(self.repo, "main", True, self.base), self.base)
+        self.assertEqual(self.args("--main", "upstream/dev").branch, "upstream/dev")
+        self.assertEqual(self.call("--main", "main", "--prepare-only")["start"], self.base)
+
+    def test_main_cannot_be_published_even_at_same_sha(self):
+        self.git("branch", "main", self.base)
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        with patch.object(improve.improve_publish, "GitHub") as auth, \
+                patch.object(improve, "pin") as pin, patch.object(improve, "launch") as launch:
+            for option in ("--branch", "--main"):
+                for branch in ("main", "origin/main", "topic", "refs/tags/dev", "bad..remote/dev"):
+                    with self.subTest(option=option, branch=branch), self.assertRaisesRegex(ValueError, "dev"):
+                        self.call(option, branch, "--agent", "oracle", "--auto-pr")
+            auth.assert_not_called()
+            pin.assert_not_called()
+            launch.assert_not_called()
+        self.assertFalse(self.out.exists())
 
     def test_prepare_and_read_only_replay(self):
         data = self.call("--prepare-only")
@@ -135,7 +164,7 @@ class FlowTests(unittest.TestCase):
         candidate = report["rounds"][0]["candidate_commit"]
         self.assertNotEqual(candidate, self.base)
         self.assertEqual(seen, [self.base, candidate, candidate])
-        self.assertEqual(self.git("rev-parse", "main"), self.base)
+        self.assertEqual(self.git("rev-parse", "dev"), self.base)
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertIn("no_improvement", (self.out / "round-03/hack-af-improve/instruction.md").read_text())
 
