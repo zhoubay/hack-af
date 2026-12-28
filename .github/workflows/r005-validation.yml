@@ -1,0 +1,47 @@
+name: hack-af · R005 pre-submission review
+on:
+  push:
+    branches: [validation/r005-7e23f76]
+
+permissions:
+  contents: read
+
+jobs:
+  full:
+    name: Full public comparison for R005
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Read the fixed proposal
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          path: input
+          persist-credentials: false
+      - name: Check out the trusted upstream
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          ref: main
+          path: trusted
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the revision and the proposal
+        working-directory: trusted
+        run: |
+          test "$(git -C ../input rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = 7e23f7626a109d05944129c8935b9f4873e74434
+          make kit
+          (cd ../input/validation && sha256sum -c --quiet SHA256SUMS)
+      - name: Build the standard images and re-evaluate in disposable containers
+        working-directory: trusted
+        run: python3 -IB ../input/validation/measure.py
+      - name: Retain the public review only
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: r005-full-review
+          path: |
+            trusted/build/full/review.json
+            trusted/build/full/review.md
+            trusted/build/full/comparison/comparison.json
+            trusted/build/full/comparison/comparison.md
+          retention-days: 7
+          if-no-files-found: error

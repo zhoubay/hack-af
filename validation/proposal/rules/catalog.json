@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "R001",
+      "name": "Choose local labels and contiguous segments",
+      "when": "Assign H, E or C labels before placing the backbone.",
+      "basis": "Phase 2 pilot, RULES.md sections Development statistics and Secondary structure. The local frequency ratios use pooled counts. Smoothing, run lengths and transition penalties are hand-set.",
+      "limits": "A local window cannot resolve distant contacts. The public development examples may overlap the sample used for the counts.",
+      "code": {"predict.py": ["AA", "secondary"]},
+      "depends_on": [],
+      "tables": [
+        {
+          "path": "counts.json",
+          "sha256": "70912a8e97802a515e50f4e575bffd6fae8ed7660280b4d42ebc109132a15b20",
+          "source": "AFDB v6 via the phase2-v1 pilot development split. Index SHA-256 c7e41db0efc8de827d98be979972ad5d6cdcc96b1fbabd41e94d71be3d2d9fa2.",
+          "method": "The query in RULES.md selected 420 rows without ORDER BY. Ordered reference paths, each followed by LF, hash to 34317a10ec1971f03920798cd62db77e1366a216a32e6c917f66904a08d67ab8 with SHA-256. Aggregate 67,661 centers by class, offset and residue into 780 integer counts."
+        }
+      ]
+    },
+    {
+      "id": "R002",
+      "name": "Construct candidate coordinates",
+      "when": "Convert a sequence of state indices and the current frame into coordinates.",
+      "basis": "Phase 2 pilot, RULES.md section Geometry and search. The author chose idealized bond parameters and a finite list of example torsion states.",
+      "limits": "The geometry is idealized and excludes side chains. The state list restricts attainable conformations.",
+      "code": {"predict.py": ["rotation", "residue", "STATES", "ATOMS", "STEP", "FRAME", "extend"]},
+      "depends_on": []
+    },
+    {
+      "id": "R003",
+      "name": "Partition the sequence into blocks",
+      "when": "Schedule the next span for growth after assignment of local labels.",
+      "basis": "Phase 2 pilot, RULES.md section Geometry and search. Each regular run is grouped with a preceding turn. Long coil runs are split into chunks.",
+      "limits": "A block boundary can separate two interacting parts of a chain.",
+      "code": {"predict.py": ["blocks"]},
+      "depends_on": ["R001"]
+    },
+    {
+      "id": "R004",
+      "name": "Sample discrete state alternatives",
+      "when": "Draw candidate states for a block on the first attempt or retry.",
+      "basis": "Phase 2 pilot, RULES.md section Geometry and search. A seeded generator samples hand-written state lists and broadens the choices on retry.",
+      "limits": "The finite sample may omit valid alternatives. Its indices depend on the order of STATES.",
+      "code": {"predict.py": ["candidates"]},
+      "depends_on": ["R001", "R002"]
+    },
+    {
+      "id": "R005",
+      "name": "Rank candidate blocks",
+      "when": "Order the candidates at a growth step before applying clearance checks.",
+      "basis": "Phase 2 pilot, RULES.md section Geometry and search. The weights assigned in build and the terms in rank encode hand-chosen preferences for compactness and space to continue growth. The first block uses each candidate CA centroid for both terms to avoid an artificial N-terminal anchor. Later blocks use the prefix centroid.",
+      "limits": "A lower local cost need not improve the final score. Flexible regions may become too compact.",
+      "code": {"predict.py": ["build", "distances", "rank"]},
+      "depends_on": ["R002"]
+    },
+    {
+      "id": "R006",
+      "name": "Reject close non-neighbor contacts",
+      "when": "Check a proposed block internally and against the previously accepted prefix.",
+      "basis": "Phase 2 pilot, RULES.md section Geometry and search. The author chose a clearance margin for nonadjacent backbone atoms.",
+      "limits": "Passing this check alone does not establish correct geometry or a correct fold.",
+      "code": {"predict.py": ["distances", "clear"]},
+      "depends_on": ["R002"]
+    },
+    {
+      "id": "R007",
+      "name": "Accept, retry, backtrack or fall back",
+      "when": "Extend the accepted prefix and handle exhausted choices.",
+      "basis": "Phase 2 pilot, RULES.md section Geometry and search. The author set a search budget and a deterministic fallback for exhausted attempts.",
+      "limits": "The greedy search can get trapped. The emergency fallback carries little sequence-specific information.",
+      "code": {"predict.py": ["build"]},
+      "depends_on": ["R002", "R003", "R004", "R005", "R006"]
+    },
+    {
+      "id": "R008",
+      "name": "Seed the predictor and format the result",
+      "when": "Run the complete prediction and write chain A in input order.",
+      "basis": "Phase 2 pilot predict() and the AF-Contest interface. The seed is reduced modulo 2^32 and the coordinates are formatted as PDB ATOM records.",
+      "limits": "Assumes the task input alphabet and single-chain format. Exact reproducibility requires a matching runtime.",
+      "code": {"predict.py": ["NAMES", "predict"]},
+      "depends_on": ["R001", "R007"]
+    }
+  ]
+}

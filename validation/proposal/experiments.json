@@ -1,0 +1,28 @@
+{
+  "base_commit": "7e23f7626a109d05944129c8935b9f4873e74434",
+  "seed": 42,
+  "dataset": "afdb-v6-af2-dev-v1",
+  "n": 3,
+  "disabled": {
+    "mean_tm_fixed": 0.1822666666666667,
+    "valid_rate": 1.0,
+    "scores": [
+      0.1695,
+      0.2189,
+      0.1584
+    ]
+  },
+  "enabled": {
+    "mean_tm_fixed": 0.19393333333333332,
+    "valid_rate": 1.0,
+    "scores": [
+      0.165,
+      0.2094,
+      0.2074
+    ]
+  },
+  "delta": 0.01166666666666663,
+  "regressions": 2,
+  "metric": "fixed-residue TM-score",
+  "failure_policy": "invalid predictions score zero"
+}
