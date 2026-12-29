@@ -224,3 +224,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     sequence = "".join(args.input.read_text().splitlines()[1:]).strip().upper()
     args.output.write_text(predict(sequence,args.seed), encoding="ascii")
+
+# Sponsored cloud control for PR 34. No predictor behavior changes.
