@@ -4,6 +4,14 @@
 
 ## Read past experiments first
 
+Open experiments use whole predictor commits. On the trusted host, use
+`bin/hack-af experiments list` to discover [archived candidates](experiment-archive.md)
+and `bin/hack-af experiments fetch "$ID"` to retrieve one. Repeated
+`--from-commit` options on a new local `improve` or `contribute` run can combine
+predictors. Use `--reference-commit` to inspect other inputs without applying
+them. The published Hub task carries a fixed history and cannot query this
+live archive. It returns a proposal for independent host review.
+
 Use a full trusted clone and fetch the upstream `dev` branch. The offline history
 command defaults to `origin/dev`. In a fork, add `--branch upstream/dev`.
 
@@ -18,8 +26,11 @@ bin/hack-af history --diff 75430fe 8d5d105
 
 Inside a task that contains history, use `python -IB /opt/af/history.py` with
 the same query flags. The task reads a fixed snapshot without a GitHub
-credential or network access. A diff compares rule fingerprints, implementation
-identity and dependencies. It excludes arbitrary historical files, raw Git
+credential or network access. A diff reports the two submission fingerprints
+and whether they differ. If both revisions have valid optional indexes, it
+also compares rule fingerprints, implementation identity and dependencies.
+An empty rule diff cannot establish that the predictor stayed the same.
+The snapshot excludes arbitrary historical files, raw Git
 objects, commit messages and Git author details. [Reviewed handoffs](attempts.md)
 carry GitHub attribution and issue references. The Harbor projection omits
 local Trial IDs.
@@ -71,18 +82,38 @@ verification report and a reduced result record. Limits are 64 MiB compressed,
 128 MiB expanded and 4,096 members. A missing archive, mismatched baseline,
 invalid path, link, regrade or installation-only run stops import. Keep output
 directories private. Never commit signed URLs, credentials or raw traces.
-When dev moves, rerun on the new baseline. Do not edit `base_commit.txt`.
+
+## Preserve a historical trial
+
+If `dev` has moved, set `OLD_BASE` to the full 40-character original SHA.
+The selected commit must lie on the trusted development first-parent line.
+
+```bash
+bin/hack-af import-trial --branch "$branch" --trial-id "$trial" \
+    --archive-base "$OLD_BASE" --out build/historical
+```
+
+Use `--local-dir "$trial_dir"` in place of `--trial-id "$trial"` for a local
+trial. The host checks the original identity and remeasures on the requested
+baseline. To share the candidate, preview the
+[archive record](experiment-archive.md#preview-a-contribution) using
+`--review build/historical/review`. The same preview works for a current
+review including a tie or regression. Confirming an archive is a separate
+action. An archive-only import cannot submit a PR. To promote an earlier
+idea, start a new local trial against current `dev` with the archived commit
+as an input. Never edit `base_commit.txt` to relabel a trial.
 
 ## Publish and look up a reference
 
 Read the [submission conditions](improve.md) first. The next command may
 create a fork, push a branch and open a PR. Use a GitHub credential only
-on the trusted host. A positive gain on 100 or 1,000 examples and full
-validity on both sides are required. Each attempt imports and evaluates
-again. A tie or an unsuccessful trial will not authorize a PR.
+on the trusted host. Both sides must be fully valid on all **1,000** public
+development examples. The candidate must strictly increase mean fixed-residue
+TM-score over current `dev`. Each attempt imports and evaluates again.
+Quick and extended results, archived measurements and ties cannot qualify.
 
 ```bash
-bin/hack-af import-trial --branch "$branch" --trial-id "$trial" --tier extended --auto-pr
+bin/hack-af import-trial --branch "$branch" --trial-id "$trial" --tier full --auto-pr
 ```
 
 With `--auto-pr`, the PR discloses the source, task digest, revision, job and
@@ -118,10 +149,16 @@ official registry package. Uploading an unrelated local task is insufficient.
 
 ### 先了解已有实验
 
+开放实验按完整预测器提交接力。可信宿主机可以用 `bin/hack-af experiments list`
+查询[实验归档](experiment-archive.md#中文说明)，用 `experiments fetch ID` 取回指定提交。
+本地新实验支持多个 `--from-commit` 组合起点，也可用 `--reference-commit` 只读参考。
+Hub 上的任务只有固定快照，运行时不能上网获取归档或提 PR。
+
 在完整可信克隆中更新 `origin/dev`，fork 用户使用 `upstream/dev`。执行
 `bin/hack-af history --rule R005` 查看规则演变，或执行
 `bin/hack-af history --experiments 8` 查看 #8 的假设、审核过的补丁和各档成绩。
-`--commit` 查询某个集成版本，`--diff A B` 对比规则指纹、实现和依赖。
+`--commit` 查询某个集成版本，`--diff A B` 对比完整程序包指纹。两个版本的可选规则索引都有效时，
+还会对比规则指纹、实现和依赖。规则差异为空不能证明程序相同。
 任务内用 `python -IB /opt/af/history.py` 加相同查询参数。历史固定在基线提交，
 不包含原始 Git 仓库、Git 作者信息和任意历史文件，无需网络或 GitHub 令牌。
 用 `--task T001` 或 `--attempt ID` 查[审核过的接力记录](attempts.md#中文)，
@@ -144,8 +181,11 @@ official registry package. Uploading an unrelated local task is insufficient.
 导入会核对任务、版本、摘要、基线、Job、Trial 和独立验证记录。
 临时归档上限为压缩后 64 MiB、解压后 128 MiB、4,096 个条目。
 仅保留提案、验证报告和精简结果。托管运行标为 `hosted`，用户上传的运行
-标为 `uploaded`。运行失败、重评分、缺少产物或基线过期时停止。
-若 `dev` 前移，请从新基线重新实验。
+标为 `uploaded`。运行失败、重评分、缺少产物或基线与所选版本不符时停止。
+若 `dev` 前移，要在原始版本上复测并归档，可指定 `--archive-base "$OLD_BASE"`，
+其中 `OLD_BASE` 必须是官方开发第一父链上的完整原始提交号。再用
+`experiments publish --review` 预览和核对，确认后才会写入标签。
+旧版导入不能与 `--auto-pr` 联用。要提 PR 请从当前 `dev` 重新实验。
 
 已有本地 Trial 目录时用 `import-trial --local-dir`，来源为 `local`，
 只记录本地锁文件摘要和运行编号。只剩提案时仍可用 `improve --proposal`，
@@ -154,7 +194,8 @@ official registry package. Uploading an unrelated local task is insufficient.
 ### 投稿与反查
 
 显式加 `--auto-pr` 后，程序会重新导入、复测，满足条件时可能创建 fork、
-推送分支和提交 PR。门槛为 100 或 1,000 条均分提高，且双方全部有效。
+推送分支和提交 PR。必须在全部 1,000 条开发样本上独立复测，双方全部有效，
+且候选的平均固定残基 TM-score 严格高于当前 `dev`。12 条、100 条和归档成绩只作参考。
 提交会向仓库读者披露实验来源、编号、任务版本和摘要。Hub 链接沿用原访问权限。
 同一候选的另一次合格实验可在原 PR 追加一条关联评论。已改投、已关闭、
 匹配不唯一或分支已变更时停止。

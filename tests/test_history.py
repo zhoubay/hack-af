@@ -103,6 +103,31 @@ class HistoryTests(unittest.TestCase):
         self.file.write_text(json.dumps(data))
         return history.record(self.repo, self.file, oid, side)
 
+    def test_commit_evidence_survives_stale_then_absent_catalog(self):
+        self.source.write_text("from other import solve\n")
+        self.source.with_name("other.py").write_text("def solve(): return 1\n")
+        first = self.save("Rewrite whole predictor")
+        self.attach(first, .25)
+        original = self.catalog.read_bytes()
+        self.catalog.unlink()
+        second = self.save("Omit annotations")
+        self.attach(second, .375)
+        self.save("Record commit results")
+        data = history.build(self.repo)
+        a, b = data["versions"][1:3]
+        self.assertEqual((a["catalog_status"], b["catalog_status"]), ("stale", "absent"))
+        self.assertEqual(a["catalog_sha256"], hashlib.sha256(original).hexdigest())
+        self.assertIsNone(b["catalog_sha256"])
+        self.assertEqual((a["submission_changed"], b["submission_changed"]), (True, False))
+        self.assertFalse(any(a["rules"].values()))
+        self.assertEqual((a["score"], b["score"]), (.25, .375))
+        self.assertIn("stale", history.markdown(data))
+        self.catalog.parent.mkdir(exist_ok=True)
+        self.catalog.write_bytes(original)
+        self.save("Reintroduce invalid catalog")
+        with self.assertRaisesRegex(ValueError, "stale annotations"):
+            history.build(self.repo)
+
     def test_records_credits_backslides_and_separate_panels(self):
         oid = self.initial
         for i, score in enumerate((.25, .25, .125, .1875, .375, .5, .75)):

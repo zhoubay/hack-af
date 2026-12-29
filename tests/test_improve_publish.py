@@ -106,11 +106,11 @@ class PublishTests(unittest.TestCase):
         publish._git(self.source, "fetch", str(self.repo), self.base + ":refs/heads/dev")
         digest = hashlib.sha256(improve_review.patch_bytes(self.repo, self.base, self.candidate)).hexdigest()
         self.review = {
-            "eligible": True, "status": "improved", "tier": "extended", "total_cases": 100,
+            "eligible": True, "status": "improved", "tier": "full", "total_cases": 1000,
             "base_score": .125, "candidate_score": .25, "delta": .125, "reward": .125,
             "base_valid_rate": 1.0, "candidate_valid_rate": 1.0,
             "base_commit": self.base, "candidate_commit": self.candidate, "patch_sha256": digest,
-            "wins": 65, "ties": 10, "losses": 25, "base_median_runtime_sec": .1,
+            "wins": 650, "ties": 100, "losses": 250, "base_median_runtime_sec": .1,
             "candidate_median_runtime_sec": .2, "rules": {"added": [], "modified": ["R001"], "removed": []},
         }
         self.client = OfflineGitHub(self.remote, self.base)
@@ -200,7 +200,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(data["head"], "harbor/" + self.candidate)
         self.assertEqual(data["base"], "dev")
         self.assertEqual(result["base_branch"], "dev")
-        for field in ("Agent / v1", "R001", "65 / 10 / 25", "0.125000", self.base, self.candidate):
+        for field in ("Agent / v1", "R001", "650 / 100 / 250", "0.125000", self.base, self.candidate):
             self.assertIn(field, data["body"])
         self.assertNotIn("secret", data["body"])
         self.assertEqual(publish._git(self.source, "branch", "--list", "proposal"), b"")
@@ -223,6 +223,7 @@ class PublishTests(unittest.TestCase):
     def test_invalid_review_or_wrong_bundle_before_network(self):
         self.client = Mock()
         for change in ({"eligible": False}, {"tier": "quick", "total_cases": 12},
+                       {"tier": "extended", "total_cases": 100}, {"archive_only": True},
                        {"delta": 0}, {"candidate_valid_rate": .99}, {"status": "failed"},
                        {"candidate_commit": self.base}, {"patch_sha256": "0" * 64}):
             with self.subTest(change=change), self.assertRaises(publish.PublishError):

@@ -132,7 +132,12 @@ def _extract(directory, row, state):
     for key in ("candidate_commit", "patch_sha256", "status", "eligible", "delta", "harbor"):
         _require(type(result[key]) is type(review[key]) and result[key] == review[key])
     origin = trial_links.validated(review["harbor"], base)
-    _require(origin["source"] == "local" and review["eligible"] is improve_review.eligible(review))
+    # Legacy reviewed sessions can refer to an extended-tier PR. Reading a
+    # receipt never authorizes a new submission.
+    _require(origin["source"] == "local" and
+             (review["eligible"] is improve_review.eligible(review) or
+              (tier == "extended" and review["eligible"] is True
+               and improve_review.positive_measurement(review))))
     _require(type(review["reward"]) in (int, float) and review["reward"] == contract.reward(
         review["base_score"], review["candidate_score"],
         review["base_valid_rate"], review["candidate_valid_rate"]))

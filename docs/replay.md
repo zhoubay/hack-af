@@ -2,6 +2,10 @@
 
 [中文](#中文) · [Attempts](attempts.md) · [Credit review](credit-review.md)
 
+This guide covers exact patches attached to reviewed guided attempts.
+For open experiments and multiple starting commits, see the
+[commit archive](experiment-archive.md).
+
 A measured loss can be useful even when the candidate has no branch. Materials
 are optional. An old attempt without a package stays readable and citable.
 Only the reviewed host tools in a trusted, full Linux clone can inspect or
@@ -72,7 +76,7 @@ bin/hack-af contribute share RUN --issue NUMBER
 
 - **Materials verified.** Inspection applies the patch to a temporary bare Git
   index at the original dev baseline. It validates the proposal contract and
-  catalog, recreates the deterministic candidate and checks the exact diff.
+  optional rule annotations, recreates the deterministic candidate and checks the exact diff.
   Inspection performs no scoring. No candidate checkout, private author
   directory or remote candidate ref is needed.
 - **Remeasured.** Run requires matching evaluator inputs. It builds a local
@@ -95,6 +99,8 @@ bin/hack-af contribute share RUN --issue NUMBER
   role. The same author cannot receive this credit twice for the same target.
 
 ## 中文
+
+下文针对已审核课题记录附带的补丁。默认开放实验和多个起点的组合用[提交归档](experiment-archive.md#中文说明)。
 
 未达投稿标准的有效实验也能交接。旧记录没有补丁时仍可阅读和引用。
 

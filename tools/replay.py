@@ -134,7 +134,9 @@ def reconstruct(row, patch, temp):
     for name in ("experiments.json", "ablation.json"):
         (proposal / name).write_bytes(attempts.encode({"replay_of": row["attempt_id"]}))
     files = improve_contract.collect(proposal, base)
-    rules.validate(proposal)
+    original = temp / "original"
+    revisions.snapshot(repo, base, original)
+    rules.diff(original, proposal)
     work = temp / "canonical.git"
     candidate, _ = improve_review._candidate(repo, base, files, work)
     require(candidate == row["evidence"]["candidate_commit"]

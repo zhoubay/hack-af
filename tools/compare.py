@@ -15,7 +15,6 @@ KIT = ROOT / "benchmark"
 sys.path[:0] = [str(KIT), str(ROOT)]
 import install_dev
 from evaluator import contest, package, public
-from evaluator.cases import digest
 from tools import paired, revisions, rules, tiers
 
 SIDES = ("base", "candidate")
@@ -44,7 +43,7 @@ def prepare(repo, base, candidate, temp, head=None):
         folder = temp / side
         revisions.snapshot(repo, oid, folder)
         receipt = package.pack(folder / "submission", temp / (side + ".zip"))
-        sources[side] = {"commit": oid, "catalog_sha256": digest(folder / "rules/catalog.json"),
+        sources[side] = {"commit": oid, "catalog_sha256": rules.catalog_digest(folder),
                          "submission_sha256": receipt["submission_sha256"],
                          "archive_sha256": receipt["archive_sha256"]}
     return {"sources": sources, "candidate_parents": parents,
@@ -73,12 +72,22 @@ def grade(plan, temp, out, limit, runner, scorer):
     return result
 
 
+def promotion_passes(scores):
+    """Accept only freshly measured paired results returned by grade()."""
+    n = tiers.SIZES["full"]
+    a, b = scores["base"], scores["candidate"]
+    return (scores["total_cases"] == len(scores["cases"]) == n
+            and all(side["successful_cases"] == n and side["valid_rate"] == 1 for side in (a, b))
+            and not scores["regressions"] and 0 <= a["reward"] < b["reward"] <= 1)
+
+
 def summary(data):
     lines = ["# hack-af", ""]
     for label, record in data["sources"].items():
         lines.append(f'- {label.title()} commit `{record["commit"]}`')
         lines.append(f'  - Submission SHA-256 `{record["submission_sha256"]}`')
-    lines.append("")
+    lines.extend(["", "### Catalog changes (optional)", "",
+                  "An empty list does not establish unchanged behavior.", ""])
     for change, ids in data["rules"].items():
         lines.append(f"- {change.title()} rules  " + (", ".join(ids) or "none"))
     if "scores" in data:
@@ -87,7 +96,12 @@ def summary(data):
                       paired.markdown(data["scores"])])
         if details := tiers.markdown(data["breakdown"]):
             lines.append(details)
-        if data["review_required"]:
+        if "promotion_passed" in data:
+            lines.append("**Full development gate passed.** Maintainer review is still required."
+                         if data["promotion_passed"] else
+                         "**Check failed.** Require 1,000 valid predictions on both sides and a "
+                         "strict increase in mean fixed TM-score over dev.")
+        elif data["review_required"]:
             lines.append("**Check failed.** Review lost validity or a run with no valid outputs.")
         else:
             lines.append("Score changes are advisory. A maintainer reviews every merge.")
@@ -97,6 +111,9 @@ def summary(data):
 
 
 def run(args):
+    promotion = getattr(args, "promotion", False)
+    if promotion and (args.check_only or not args.require_head or args.limit != tiers.SIZES["full"]):
+        raise ValueError("Promotion requires the exact PR merge and a fresh full comparison")
     if not 1 <= args.limit <= tiers.SIZES["full"]:
         raise ValueError("Choose between 1 and 1,000 development cases")
     if args.out.exists() or args.out.is_symlink():
@@ -114,6 +131,9 @@ def run(args):
             data["scores"] = result
             data["review_required"] = bool(result["regressions"] or
                                            any(result[k]["successful_cases"] == 0 for k in SIDES))
+            if promotion:
+                data["promotion_passed"] = promotion_passes(result)
+                data["review_required"] = not data["promotion_passed"]
         report = summary(data)
         (args.out / "comparison.json").write_text(json.dumps(data, allow_nan=False, indent=2) + "\n")
         (args.out / "comparison.md").write_text(report)
@@ -127,6 +147,8 @@ def main():
     parser.add_argument("--base", required=True)
     parser.add_argument("--candidate", default="HEAD")
     parser.add_argument("--require-head", help="Verify the exact two parents of a GitHub PR merge")
+    parser.add_argument("--promotion", action="store_true",
+                        help="Require a strict gain with both revisions fully valid on all 1,000 cases")
     size = parser.add_mutually_exclusive_group()
     size.add_argument("--tier", choices=tiers.SIZES, default="quick",
                       help="Public panel in ID order (default: quick)")

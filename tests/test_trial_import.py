@@ -24,11 +24,10 @@ class ImportFlowTests(unittest.TestCase):
         self.work = Path(t.name).resolve()
         self.repo = self.work / "repo"
         self.repo.mkdir()
-        for folder in ("submission", "rules"):
-            shutil.copytree(improve.ROOT / folder, self.repo / folder)
+        shutil.copytree(improve.ROOT / "submission", self.repo / "submission")
         self.git("init", "-q", "--template=")
         self.git("symbolic-ref", "HEAD", "refs/heads/dev")
-        self.git("add", "rules", "submission")
+        self.git("add", "submission")
         self.git("commit", "-qm", "fixture")
         self.base = self.git("rev-parse", "HEAD")
         self.identity = dict(task=trial_links.TASK, source="hosted", task_revision=3,
@@ -47,8 +46,6 @@ class ImportFlowTests(unittest.TestCase):
         prop = folder / "artifacts/app/proposal"
         prop.mkdir(parents=True)
         shutil.copytree(self.repo / "submission", prop / "submission")
-        (prop / "rules").mkdir()
-        shutil.copyfile(self.repo / "rules/catalog.json", prop / "rules/catalog.json")
         for doc in ("ablation.json", "experiments.json", "proposal.md"):
             (prop / doc).write_text('{"note": "should stay private"}')
         (prop / "base_commit.txt").write_text(self.base)
@@ -90,6 +87,24 @@ class ImportFlowTests(unittest.TestCase):
         self.assertEqual(row["harbor"]["source"], "local")
         self.assertIsNone(row["harbor"]["task_revision"])
         self.assertNotIn("https://hub", (self.out / "review/review.md").read_text())
+
+    def test_old_trial_can_be_rechecked_only_on_its_original_dev_for_archival(self):
+        self.git("commit", "--allow-empty", "-qm", "another experiment landed")
+        tip = self.git("rev-parse", "HEAD")
+        flags = ("--trial-id", TRIAL, "--archive-base")
+        with patch.object(hub_trial, "import_trial", side_effect=self.retrieve) as retrieve, \
+                patch.object(improve_publish, "publish") as publish:
+            with self.assertRaisesRegex(ValueError, "development history"):
+                self.run_cli(*flags, "e" * 40, "--check-only")
+            with self.assertRaisesRegex(ValueError, "cannot publish"):
+                self.run_cli(*flags, self.base, "--auto-pr")
+            retrieve.assert_not_called()
+            row = self.run_cli(*flags, self.base, "--check-only")
+            retrieve.assert_called_once()
+            publish.assert_not_called()
+        self.assertTrue(json.loads((self.out / "review/review.json").read_text())["archive_only"])
+        self.assertEqual((row["base_commit"], row["eligible"]), (self.base, False))
+        self.assertEqual(self.git("rev-parse", "HEAD"), tip)
 
     def test_reject_untrusted_local_metadata_and_regrades(self):
         for name in ("result.json", "lock.json", "verifier/improvement.json"):
@@ -162,7 +177,8 @@ class ImportFlowTests(unittest.TestCase):
         with patch.object(hub_trial, "import_trial", self.retrieve), \
                 patch.object(improve_publish, "GitHub"), patch.object(improve_publish, "publish") as publish, \
                 patch.object(improve_review, "review") as review:
-            for flags in (["--tier", "quick"], ["--check-only"], ["--runner-image", "unsafe"]):
+            for flags in (["--tier", "quick"], ["--tier", "extended"], ["--check-only"],
+                          ["--archive-base", self.base], ["--runner-image", "unsafe"]):
                 with self.assertRaises(ValueError):
                     self.run_cli("--trial-id", TRIAL, "--auto-pr", *flags)
             review.assert_not_called()
@@ -171,7 +187,7 @@ class ImportFlowTests(unittest.TestCase):
             review.return_value = evidence
             row = self.run_cli("--trial-id", TRIAL, "--auto-pr")
             self.assertEqual(row["publication"], "not_eligible")
-            self.assertEqual(review.call_args.kwargs["tier"], "extended")
+            self.assertEqual(review.call_args.kwargs["tier"], "full")
             self.assertEqual(review.call_args.kwargs["harbor"], self.identity)
             publish.assert_not_called()
             self.args[self.args.index(str(self.out))] = str(self.work / "again")

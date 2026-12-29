@@ -47,6 +47,9 @@ def _version(index, row):
         f'<span><b>{key.title()}</b> {_text(", ".join(row["rules"][key]))}</span>'
         for key in ("added", "modified", "removed") if row["rules"][key])
     metrics = "".join(_metrics(item, len(results) > 1) for item in results)
+    state = {True: "Submission changed", False: "Submission unchanged"}.get(
+        row.get("submission_changed"), "Submission change unknown")
+    annotations = changes or "Catalog " + _text(row.get("catalog_status", "unspecified"))
     return f"""
 <article id="v{index}" data-kind="{_text(kinds)}">
   <div class="row">
@@ -58,7 +61,7 @@ def _version(index, row):
     </div>
     {metrics}
   </div>
-  <div class="changes">{changes or 'No catalog changes'}</div>
+  <div class="changes">{state} · {annotations}</div>
   <details><summary>Version details</summary>
     <div>Commit <code>{_text(row["commit"])}</code></div>
     <div>Parents <code>{parents}</code></div>

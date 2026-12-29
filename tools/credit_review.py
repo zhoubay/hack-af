@@ -38,7 +38,11 @@ def _source(commit):
         tree = revisions._git(ROOT, "ls-tree", "-z", commit, "--", *INPUTS)
     except (OSError, subprocess.SubprocessError):
         raise ValueError("Use a full trusted checkout to compare replication baselines") from None
-    require(tree.count(b"\0") == len(INPUTS), "Incomplete replication baseline")
+    # The index can be absent. Keep every other input mandatory, and compare
+    # the full tree (including the optional catalog when present) as before.
+    count = tree.count(b"\0")
+    require(count == len(INPUTS) or count == len(INPUTS) - 1 and b"\trules/catalog.json\0" not in tree,
+            "Incomplete replication baseline")
     return tree
 
 

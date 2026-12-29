@@ -10,7 +10,7 @@ def add_queries(parser):
     query = parser.add_mutually_exclusive_group()
     query.add_argument("--rule", metavar="R005", help="Show changes and experiments for a rule ID")
     query.add_argument("--commit", metavar="SHA", help="Inspect one integrated revision")
-    query.add_argument("--diff", nargs=2, metavar=("A", "B"), help="Compare registered rules at two revisions")
+    query.add_argument("--diff", nargs=2, metavar=("A", "B"), help="Compare submissions and available rule annotations")
     query.add_argument("--experiments", nargs="?", type=int, const=0, metavar="PR",
                        help="Read unranked experiment notes, optionally for one PR")
     query.add_argument("--task", metavar="T001", help="Read reviewed attempts and credits for a task")
@@ -46,6 +46,8 @@ def resolve(versions, ref):
 
 def patch(states, before, after):
     """Describe exact catalog and implementation changes without exporting old source files."""
+    if any(row and row.get("catalog_status", "indexed") != "indexed" for row in (before, after)):
+        return {}
     a = states[before["catalog"]] if before else {}
     b = states[after["catalog"]]
     return {key: {"before": a.get(key), "after": b.get(key)}
@@ -125,7 +127,9 @@ def select(data, args):
         return dict(result, experiments=studies)
     if args.diff:
         a, b = (resolve(versions, ref) for ref in args.diff)
-        return dict(result, before=a, after=b, rule_patch=patch(states, a, b))
+        return dict(result, before=a, after=b,
+                    submission_changed=a["submission_sha256"] != b["submission_sha256"],
+                    rule_patch=patch(states, a, b))
     if args.commit:
         row = resolve(versions, args.commit)
         old = resolve(versions, row["parent"]) if row["parent"] else None
@@ -133,16 +137,21 @@ def select(data, args):
     if args.rule:
         if not re.fullmatch("R[0-9]{3,6}", args.rule):
             raise ValueError("Provide a rule ID such as R005")
-        changes = []
+        changes, resumed = [], []
         previous = None
         for row in versions:
             if any(args.rule in ids for ids in row["rules"].values()):
                 changes.append(dict(row, change=patch(states, previous, row)[args.rule]))
+            elif (previous and previous.get("catalog_status", "indexed") != "indexed"
+                  and args.rule in states[row["catalog"]]):
+                # Restored annotations make a rule discoverable again without
+                # claiming that the unindexed predictor lacked its behavior.
+                resumed.append(dict(row, annotation=states[row["catalog"]][args.rule]))
             previous = row
         studies = [row for row in studies if args.rule in row["rules"]]
-        if not changes and not studies:
+        if not changes and not studies and not resumed:
             raise ValueError("Unknown rule")
-        return dict(result, rule=args.rule, changes=changes, experiments=studies)
+        return dict(result, rule=args.rule, changes=changes, experiments=studies, reindexed=resumed)
     index = [{key: study[key] for key in ("pr", "rules", "hypothesis", "ranked")} for study in studies]
     fields = ("attempt_id", "task", "status", "parent_attempts", "ranked", "kind")
     summaries = [{key: row[key] for key in fields if key in row} for row in attempts]

@@ -6,7 +6,7 @@ A code owner is a reviewer. Merge access is controlled separately in GitHub.
 
 | Destination | Source | Required GitHub Actions check |
 | --- | --- | --- |
-| `dev` | A contribution branch in this repository or a fork | Public paired evaluation |
+| `dev` | A contribution branch in this repository or a fork | Public paired evaluation and Trusted promotion workflow |
 | `main` | The current `dev` branch in this repository | Require dev promotion |
 
 Use a merge commit in both cases. Preserve both permanent branches.
@@ -15,6 +15,37 @@ only after reviewing the integrated changes on `dev`. Check the source
 repository and both branch tips in the PR. A fork branch named `dev` fails
 the promotion check. Community history follows the first parent of `dev`.
 Freeze official milestones from `main`.
+
+## Promote an experiment
+
+An experiment can be archived with any outcome. For a **predictor change**
+to merge into `dev`, the proposed merge must score strictly above the current
+`dev` on all 1,000 public development cases by mean fixed-residue TM-score.
+Both sides must produce 1,000 valid predictions. The gate uses unrounded
+means. A tie fails. Manual comparisons on any tier are advisory.
+
+The read-only [comparison workflow](../.github/workflows/compare.yml)
+checks the latest `dev`, PR head and test merge before and after evaluation.
+It checks the two merge parents, builds the evaluator from the base and
+runs the candidate in the isolated runner. A timeout, missing score or stale
+ref blocks promotion. Update the PR against current `dev` and rerun.
+
+Git tree identity determines whether the PR changes the predictor. Any
+change inside `submission/`, including data, file modes and `RULES.md`,
+requires the full comparison because the program can read those files.
+An unchanged tree takes the static maintenance path. This allows a tooling
+upgrade to land while the base still uses the earlier evaluator.
+
+Keep workflow and evaluator changes separate from predictor changes. The independent
+[integrity workflow](../.github/workflows/promotion-integrity.yml) uses
+[pull_request_target](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target)
+on the trusted default branch. It reads GitHub metadata, verifies the
+test merge and compares Git entries for `submission/`, `.github/workflows/`,
+`tools/`, `benchmark/`, `benchmark.sha256` and `Makefile`. Maintenance PRs still
+require static checks. Review the proposed tests separately on an isolated host.
+Its only write is the `Trusted promotion workflow` commit status on the PR head.
+Never add a checkout, artifact download, cache or candidate execution to this job.
+The separate comparison workflow remains on `pull_request` with read permissions.
 
 ## Repository owner setup
 
@@ -26,7 +57,10 @@ GitHub may still allow users to open a PR with a different base.
 The policy controls what can be merged.
 
 Run these commands in a trusted checkout after the promotion workflow is on
-`main` and the comparison workflow is on `dev`. Review the script first.
+`main` and both the comparison and integrity workflows are on `dev`. Review the
+script first. Before enabling the new rules, use a maintenance PR to verify
+that both named checks actually report success for the PR and its test merge.
+Refresh older open PRs so both checks run on the new base.
 Use the owner's GitHub CLI login or a short-lived fine-grained token scoped
 to this repository with **Administration** read and write and **Contents**
 read. The script uses `GH_TOKEN`, `GITHUB_TOKEN`, or GitHub CLI in order.
@@ -38,23 +72,36 @@ python3 -IB tools/branch_policy.py --apply
 python3 -IB tools/branch_policy.py --check
 ```
 
-The installer verifies the owner and the two deployed workflow files. It
-creates three [branch rulesets](https://docs.github.com/en/rest/repos/rules)
+The installer verifies the owner and the three deployed workflow files. It
+creates six [rulesets](https://docs.github.com/en/rest/repos/rules)
 and selects `dev` as the default branch after checking the rules.
 
 - **hack-af / owner merges** restricts updates to both branches. Only the
   repository owner receives an exception, limited to pull requests.
-- **hack-af / dev reviews** requires a merge PR and the current quick check,
+- **hack-af / dev reviews** requires a merge PR and Public paired evaluation,
   with a current base. It blocks deletions and force pushes.
 - **hack-af / main reviews** requires a merge PR and the promotion check,
   and blocks deletions and force pushes. The release branch has its own
   merge commits, so it does not require merging `main` back into `dev`.
+- **hack-af / dev workflow integrity** requires the additional trusted
+  status with a current base. Installing this separately preserves the
+  existing required check during upgrades.
+- **hack-af / immutable experiments** blocks updates and deletion under
+  `refs/tags/exp/`, including nested names. There are no bypass actors.
+- **hack-af / publish experiments** limits creation of those official tags
+  to the owner. A contributor can publish a proposal on their own fork
+  for review. Check existing tags before enabling the policy. These rules
+  protect future writes and do not verify earlier tags.
 
-The two review rulesets have no bypasses. Requiring a second reviewer would
+The three required-check rulesets have no bypasses. Requiring a second reviewer would
 prevent the sole maintainer from promoting their own changes, so the policy
 does not add a separate approval count. Review any change to workflows or
 permissions carefully before merging. GitHub administrators retain the
-ability to change repository settings.
+ability to change repository settings. Keep untrusted contributors on
+forks with read-only PR tokens. GitHub [required status checks](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets#require-status-checks-to-pass-before-merging)
+identify the Actions app and check name. They cannot distinguish workflows
+that share the same app identity. Treat upstream write access as trusted
+and inspect changes to the evaluator and workflows before they become a base.
 
 Existing unrelated rules are preserved. A conflicting ruleset of the same
 name stops the installer for review. On a partial failure, check the result

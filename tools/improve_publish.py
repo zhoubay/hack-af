@@ -139,20 +139,20 @@ def _proposal(review, agent, login, references=None):
     counts = [review[key] for key in ("wins", "ties", "losses")]
     if not all(type(v) is int and v >= 0 for v in counts) or sum(counts) != n:
         raise PublishError("Invalid paired counts.")
-    title = f"Improve rule-based predictions on {tier} development cases ({review['delta']:+.6f})"
+    title = f"Improve predictor on {n:,} development cases ({review['delta']:+.6f})"
     if agent in ("Hub trial", "local trial"):
         attribution = f"Submitted by `{login}` from the Harbor trial referenced below."
     elif agent == "exported proposal":
         attribution = f"Submitted by `{login}` from an exported proposal."
     else:
-        attribution = f"Submitted by `{login}` with Harbor agent `{agent}`. The agent proposed the rule changes."
+        attribution = f"Submitted by `{login}` with Harbor agent `{agent}`. The agent proposed the candidate."
     body = [
         "## Starting point", "",
         attribution,
         f"Based on community commit `{base}`. Reviewed candidate `{candidate}`.",
         f"Patch SHA-256 `{review['patch_sha256']}`.", "",
-        "## Rule changes", "", *rules, "",
-        "See `submission/RULES.md` and `rules/catalog.json` for assumptions, limitations and sources.",
+        "## Legacy catalog differences (optional)", "", *rules, "",
+        "Review the complete commit and `submission/RULES.md` for assumptions, limitations and sources.",
         "", "## Public development evidence", "",
         "| Tier | Mean fixed TM-score | Valid on both sides | Wins / ties / losses | Median runtime |",
         "| --- | --- | --- | --- | --- |",
@@ -164,6 +164,13 @@ def _proposal(review, agent, login, references=None):
         "Review the rule explanations, attribution, licensing and regressions before merging.",
         "Revert this change if it introduces regressions.",
     ]
+    if "parents" in review:
+        parents, start = review["parents"], review["start_commit"]
+        if (not isinstance(parents, list) or not parents or start not in [base, *parents]
+                or any(not isinstance(x, str) or not re.fullmatch("[a-f0-9]{40}", x) for x in parents)):
+            raise PublishError("Invalid experiment ancestry.")
+        body.extend(["", "## Archived inputs", "", f"Exploration start `{start}`",
+                     *(f"- `{oid}`" for oid in parents)])
     if "research_task" in review:
         from tools import community
         community.task_prompt(review["research_task"])
@@ -183,7 +190,7 @@ def publish(repo: Path, review: dict, *, bundle: Path, agent: str,
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ /:+-]{0,99}", agent)):
             raise PublishError("Expected a GitHub owner/repository and a short agent name.")
         if review["eligible"] is not True or not improve_review.eligible(review):
-            raise PublishError("A passing extended or full host review is required.")
+            raise PublishError("A passing full 1,000-case host review is required.")
         if references is not None:
             research_refs.check(repo, review["research_task"], review["base_commit"], references)
         with TemporaryDirectory(prefix="hack-af-publish-") as directory:

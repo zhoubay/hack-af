@@ -1,4 +1,4 @@
-"""Install or verify the three independent branch rules for zhoubay/hack-af."""
+"""Install or verify the branch and experiment tag rules for zhoubay/hack-af."""
 import argparse
 import base64
 import getpass
@@ -15,6 +15,7 @@ REPO = "zhoubay/hack-af"
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = "zhoubay"
 CHECKS = {"dev": "Public paired evaluation", "main": "Require dev promotion"}
+INTEGRITY = "Trusted promotion workflow"
 ACTIONS = 15368  # GitHub Actions app on github.com
 
 
@@ -48,6 +49,27 @@ def rulesets(owner_id):
                 "required_status_checks": [{"context": check, "integration_id": ACTIONS}],
             }},
         ]))
+    # Add an independent rule so upgrading preserves existing protections.
+    result.append(branch_rule("dev workflow integrity", ["dev"], [
+        {"type": "required_status_checks", "parameters": {
+            "strict_required_status_checks_policy": True,
+            "required_status_checks": [{"context": INTEGRITY, "integration_id": ACTIONS}],
+        }},
+    ]))
+
+    def tag_rule(name, rules, bypass=None):
+        return dict(name="hack-af / " + name, target="tag", enforcement="active",
+                    conditions={"ref_name": {"include": ["refs/tags/exp/*", "refs/tags/exp/**/*"],
+                                             "exclude": []}}, rules=rules, bypass_actors=bypass or [])
+
+    # The owner exception belongs only to creation. Even the owner cannot
+    # rewrite or delete published experiment refs under the other ruleset.
+    result.append(tag_rule("immutable experiments", [
+        {"type": "update", "parameters": {"update_allows_fetch_and_merge": False}},
+        {"type": "deletion"},
+    ]))
+    result.append(tag_rule("publish experiments", [{"type": "creation"}],
+                           [{"actor_type": "User", "actor_id": owner_id, "bypass_mode": "always"}]))
     return result
 
 
@@ -137,10 +159,12 @@ def configure(api, apply=False):
     current = api("GET", endpoint + "?includes_parents=false&per_page=100")
     if len(current) >= 100:
         raise Failure("Review existing rulesets manually before proceeding.")
-    for branch, file in (("main", "promote.yml"), ("dev", "compare.yml")):
+    for branch, file, check in (("main", "promote.yml", CHECKS["main"]),
+                                ("dev", "compare.yml", CHECKS["dev"]),
+                                ("dev", "promotion-integrity.yml", INTEGRITY)):
         remote = api("GET", f"{root}/contents/.github/workflows/{file}?ref={branch}")
         local = (ROOT / ".github/workflows" / file).read_bytes()
-        if base64.b64decode(remote["content"]) != local or CHECKS[branch].encode() not in local:
+        if base64.b64decode(remote["content"]) != local or check.encode() not in local:
             raise Failure(f"Verify the deployed {branch} workflow before requiring its check.")
 
     def verify(ident, spec):
@@ -168,7 +192,7 @@ def configure(api, apply=False):
         api("PATCH", root, {"default_branch": "dev"})
     if api("GET", root)["default_branch"] != "dev":
         raise Failure("GitHub did not confirm dev as the default branch.")
-    print("Verified dev default, owner-only PR merges and required checks on both branches.")
+    print("Verified dev default, owner-only PR merges, required checks and immutable experiment tags.")
 
 
 def main():

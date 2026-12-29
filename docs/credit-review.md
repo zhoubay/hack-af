@@ -82,7 +82,7 @@ For replication, both experiments must use the same nonempty patch and tier.
 Use [reviewed replay materials](replay.md) when available. A verified package
 or exact aggregate match alone cannot earn a role.
 Across baseline commits, the verifier compares the committed submission,
-rule catalog, benchmark, comparison, pairing and tier code in the trusted
+optional rule catalog, benchmark, comparison, pairing and tier code in the trusted
 clone. This allows intervening research notes. Check the seed, image versions,
 data and settings against the supporting evidence yourself. An extension
 with changed conditions can still receive a reviewed citation.

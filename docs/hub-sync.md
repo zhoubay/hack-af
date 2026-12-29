@@ -5,6 +5,11 @@ repository on a push to `dev` or a manual run on `dev`. Every merge changes
 the commit required by the PR publisher, even for documentation changes.
 The Hub tag is `0.1.0-g<full dev commit>`. Historical revisions stay pinned.
 The practice dataset, practice task and private evaluation data are out of scope.
+Publishing a tag in the [experiment archive](experiment-archive.md) leaves
+this snapshot unchanged. To combine selected commits, use
+[the local host workflow](improve.md#choose-archived-inputs-on-the-trusted-host).
+The published task cannot read live GitHub tags or open a PR. A trusted host
+must import its output and compare the candidate against current `dev` for promotion.
 
 ## One-time setup for the repository owner
 

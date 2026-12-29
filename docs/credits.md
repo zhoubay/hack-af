@@ -48,10 +48,14 @@ the profiles or earlier reports.
 
 ## Cite earlier work in an automatic PR
 
-For a new local `contribute start --auto-pr` session, prepare a small UTF-8
+For a new guided `contribute start --task T001 --auto-pr` session, prepare a small UTF-8
 JSON file on the trusted host outside the proposal. Use real IDs from reviewed
 history. Use `[]` to explicitly report independent work with no direct
 references. Omitting the file preserves the existing submission flow.
+For an open experiment, use [archived commit inputs](experiment-archive.md)
+and credit authors in the explanation. `--reference-commit` supplies source
+code for inspection. The `--references` option below cites reviewed
+attempt IDs within a guided task.
 
 ```json
 [
@@ -127,7 +131,8 @@ original source intact. Rebuild to recalculate counts.
 查询全体贡献者，加 `--contributor 用户名` 时请省略 `--contributors`。
 T003 先写下独立解读，再查历史。
 
-提交规则时，可在宿主机准备上方格式的 `refs.json`，写明本任务内已审核的
+开放实验用[提交归档](experiment-archive.md#中文说明)记录起点和参考版本，并在说明中保留署名。
+关联课题的自动 PR 可在宿主机准备上方格式的 `refs.json`，写明本任务内已审核的
 研究编号、用途和理由。用途分别为沿用、复现、解释、反驳。明确没有直接
 引用时填 `[]`。在支持引用的新自动投稿会话中，按上方两步命令先预览，
 核对授权范围和公开内容后再用摘要确认。用户未授权时保留本地草稿。

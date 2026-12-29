@@ -1,4 +1,4 @@
-"""Validate a hack-af rule catalog without importing submission code."""
+"""Inspect optional rule annotations without importing submission code."""
 from __future__ import annotations
 
 import argparse
@@ -32,15 +32,37 @@ def _names(values):
             and len(set(values)) == len(values))
 
 
-def _source(folder, name, suffix):
+def _source(folder, name, suffix, *, optional=False):
     _check(_text(name) and name.endswith(suffix), f"Expected a {suffix} path")
     path = folder
     for part in name.split("/"):
         _check(re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", part), "Unsafe source path")
         path = path / part
         _check(not path.is_symlink(), "Links are forbidden")
+    if optional and not path.exists():
+        return None
     _check(path.is_file() and path.stat().st_size <= 1 << 20, f"Missing or too large: {name}")
     return path.read_bytes()
+
+
+def _catalog_bytes(root):
+    folder = root / "rules"
+    _check(root.is_dir() and not root.is_symlink(), "Expected an unlinked source directory")
+    _check(not folder.is_symlink() and (not folder.exists() or folder.is_dir()),
+           "Expected an unlinked rules directory")
+    raw = _source(folder, "catalog.json", ".json", optional=True)
+    _check(raw is None or len(raw) <= 256 << 10, "Catalog exceeds 256 KiB")
+    return raw
+
+
+def catalog_digest(root: Path) -> str | None:
+    """Bind any supplied bytes to the receipt, even for an outdated optional index."""
+    raw = _catalog_bytes(root)
+    return None if raw is None else hashlib.sha256(raw).hexdigest()
+
+
+def catalog_status(digest, index):
+    return "absent" if digest is None else "indexed" if index else "stale"
 
 
 def _symbols(raw):
@@ -62,13 +84,27 @@ def _symbols(raw):
     return result
 
 
-def _inspect(root):
+def _inspect(root, *, allow_stale=False):
     folder = root / "submission"
-    rules = root / "rules"
-    for path in (root, folder, rules):
-        _check(path.is_dir() and not path.is_symlink(), "Expected unlinked catalog and submission directories")
-    raw = _source(rules, "catalog.json", ".json")
-    _check(len(raw) <= 256 << 10, "Catalog exceeds 256 KiB")
+    _check(folder.is_dir() and not folder.is_symlink(), "Expected an unlinked submission directory")
+    raw = _catalog_bytes(root)
+    # Keep the same table parsing checks even when a commit opts out of IDs.
+    for table in folder.rglob("*.json"):
+        data = _source(folder, table.relative_to(folder).as_posix(), ".json")
+        json.loads(data.decode("utf-8"), object_pairs_hook=_unique)
+    if raw is None:
+        return {}
+    # A rewrite may invalidate inherited symbol and table references. Continue
+    # checking the entire schema, safe paths, dependencies and file integrity.
+    # Never publish a partial mapping for an out-of-date catalog.
+    stale = False
+
+    def reference(condition, message):
+        nonlocal stale
+        if not condition:
+            _check(allow_stale, message)
+            stale = True
+
     catalog = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
     _check(isinstance(catalog, dict) and catalog.keys() == {"version", "rules"}
            and type(catalog["version"]) is int and catalog["version"] == 1,
@@ -89,11 +125,12 @@ def _inspect(root):
         fingerprints = {}
         for file, names in rule["code"].items():
             if file not in modules:
-                modules[file] = _symbols(_source(folder, file, ".py"))
+                code = _source(folder, file, ".py", optional=allow_stale)
+                modules[file] = _symbols(code) if code is not None else {}
             _check(_names(names) and names, f"{rid}: expected distinct symbols")
             for name in names:
-                _check(name in modules[file], f"{rid}: missing symbol {file}:{name}")
-                fingerprints[f"{file}:{name}"] = modules[file][name]
+                reference(name in modules[file], f"{rid}: missing symbol {file}:{name}")
+                fingerprints[f"{file}:{name}"] = modules[file].get(name)
         rule["code_sha256"] = hashlib.sha256(json.dumps(fingerprints, sort_keys=True).encode()).hexdigest()
         _check(isinstance(rule.get("tables", []), list), f"{rid}: invalid tables")
         for table in rule.get("tables", []):
@@ -101,29 +138,30 @@ def _inspect(root):
                    and all(_text(v) for v in table.values()), f"{rid}: missing table provenance")
             file = table["path"]
             _check(file not in tables, f"{rid}: duplicate table owner for {file}")
-            content = _source(folder, file, ".json")
-            _check(hashlib.sha256(content).hexdigest() == table["sha256"],
-                   f"{rid}: SHA-256 mismatch for {file}")
-            json.loads(content.decode("utf-8"), object_pairs_hook=_unique)
+            _check(re.fullmatch(r"[0-9a-f]{64}", table["sha256"]), f"{rid}: invalid table digest")
+            content = _source(folder, file, ".json", optional=allow_stale)
+            reference(content is not None and hashlib.sha256(content).hexdigest() == table["sha256"],
+                      f"{rid}: SHA-256 mismatch for {file}")
             tables[file] = rid
         indexed[rid] = rule
     _check("predict.py" in modules, "Missing predict.py anchor")
     for path in folder.rglob("*.json"):
-        _check(path.relative_to(folder).as_posix() in tables, "Undocumented JSON file in submission")
+        reference(path.relative_to(folder).as_posix() in tables, "Undocumented JSON file in submission")
     graph = TopologicalSorter()
     for rid, rule in indexed.items():
         _check(set(rule["depends_on"]) <= indexed.keys(), f"{rid}: missing dependency")
         graph.add(rid, *rule["depends_on"])
     graph.prepare()  # Raises CycleError (a ValueError) for cycles, including self-references.
-    return indexed
+    return {} if stale else indexed
 
 
-def validate(root: Path) -> dict:
-    """Return records by rule ID, augmented with a digest of each rule's code."""
+def validate(root: Path, *, allow_stale=False) -> dict:
+    """Return an empty index for missing annotations or permitted stale references."""
     # Bound AST parsing on potentially malformed PR files. Run only this trusted tool.
     try:
         result = subprocess.run(
-            [sys.executable, "-I", "-S", "-B", __file__, "--inspect", str(root.absolute())],
+            [sys.executable, "-I", "-S", "-B", __file__,
+             "--inspect-inherited" if allow_stale else "--inspect", str(root.absolute())],
             capture_output=True, timeout=10)
     except subprocess.TimeoutExpired as exc:
         raise ValueError("Rule validation timed out") from exc
@@ -132,8 +170,11 @@ def validate(root: Path) -> dict:
     return json.loads(result.stdout)
 
 
-def changes(old: dict, new: dict) -> dict:
+def changes(old: dict | None, new: dict) -> dict:
     """Compare two catalogs augmented with their code fingerprints."""
+    if old is None or not new:
+        # Loss of annotations cannot establish removal of any predictor behavior.
+        return {"added": [], "modified": [], "removed": []}
     return {
         "added": sorted(new.keys() - old.keys()),
         "modified": sorted(k for k in old.keys() & new.keys() if old[k] != new[k]),
@@ -143,16 +184,18 @@ def changes(old: dict, new: dict) -> dict:
 
 def diff(base: Path, candidate: Path) -> dict:
     """Compare validated snapshots, including changes to directly named symbols."""
-    return changes(validate(base), validate(candidate))
+    inherited = catalog_digest(candidate) == catalog_digest(base)
+    return changes(validate(base, allow_stale=True) or None,
+                   validate(candidate, allow_stale=inherited))
 
 
 def main():
-    if len(sys.argv) == 3 and sys.argv[1] == "--inspect":
+    if len(sys.argv) == 3 and sys.argv[1] in ("--inspect", "--inspect-inherited"):
         import resource
         resource.setrlimit(resource.RLIMIT_AS, (512 << 20, 512 << 20))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         try:
-            print(json.dumps(_inspect(Path(sys.argv[2]))))
+            print(json.dumps(_inspect(Path(sys.argv[2]), allow_stale=sys.argv[1] == "--inspect-inherited")))
         except (ValueError, OSError, SyntaxError, RecursionError, MemoryError) as error:
             print(f"Invalid rule catalog: {str(error)[:200]}")
             return 1
@@ -162,7 +205,12 @@ def main():
     parser.add_argument("--base", type=Path, help="Compare against a second checkout")
     args = parser.parse_args()
     try:
-        report = diff(args.base, args.root) if args.base else {"validated": sorted(validate(args.root))}
+        if args.base:
+            report = diff(args.base, args.root)
+        else:
+            index = validate(args.root, allow_stale=True)
+            report = {"catalog_status": catalog_status(catalog_digest(args.root), index),
+                      "validated": sorted(index)}
     except ValueError as exc:
         parser.error(str(exc))
     print(json.dumps(report, indent=2))

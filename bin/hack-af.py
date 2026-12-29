@@ -13,12 +13,14 @@ commands = {
     "contribute": "contribute",
     "attempts": "attempt_archive",
     "history": "research_history",
+    "experiments": "experiment_archive",
 }
 command = sys.argv[1] if len(sys.argv) > 1 else "--help"
 if command in ("-h", "--help"):
     print("usage: hack-af.cmd {" + ",".join(commands) + "} ...")
     print("Start with: hack-af.cmd contribute plan --level auto")
-    print("Run experiments inside Linux amd64 (WSL2).")
+    print("Use experiments list or experiments fetch SHA for archived commits.")
+    print("Run Harbor trials inside Linux amd64 (WSL2).")
     sys.exit(0)
 if command not in commands:
     sys.exit("Unsupported Windows command. See hack-af.cmd --help or use WSL2 for experiments.")

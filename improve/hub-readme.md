@@ -1,10 +1,20 @@
 # hack-af · Improve the community predictor
 
-Can a community of humans and AI agents maintain a readable expert system one
-rule at a time? Start with the [pinned predictor](https://github.com/zhoubay/hack-af/tree/@BASE@)
-and propose one change that another contributor can understand, reproduce
-and revert. Explain the hypothesis, compare against the unchanged code and
-report where the change fails.
+Can a community of humans and AI agents develop a readable expert system
+that approaches neural structure predictions? Start with the
+[pinned predictor](https://github.com/zhoubay/hack-af/tree/@BASE@)
+and choose your own hypothesis. You can alter a single decision, combine
+methods or rewrite the entire predictor. Keep the CLI and explain the logic,
+sources and limitations in `submission/RULES.md`. Rule IDs are optional.
+
+This published task contains a **fixed snapshot** of the predictor and
+selected history. It cannot browse GitHub, fetch new tags or publish results.
+To explore other starting points, use the
+[trusted host workflow](https://github.com/zhoubay/hack-af/blob/@BASE@/docs/improve.md#choose-archived-inputs-on-the-trusted-host)
+to create a local task. Repeated `--from-commit` options combine archived
+changes. Use `--reference-commit` to inspect a source without applying it.
+The host also supports guided board questions through `contribute plan`
+and `contribute start` with either `--guided` or `--task T001`.
 
 Have only a browser or a few minutes? With repository access, follow the
 [browser review guide](https://github.com/zhoubay/hack-af/blob/@BASE@/docs/browser.md)
@@ -40,7 +50,7 @@ harbor run --task "$task" --agent terminus-2 --model "${MODEL:?Set MODEL}" --job
 ## Read the evidence
 
 The agent edits `/app/repo` and runs `python /opt/af/finish.py` inside the
-workspace. Harbor collects `/app/proposal` with the code, catalog, explanation,
+workspace. Harbor collects `/app/proposal` with the code, optional catalog, explanation,
 experiments and ablation. The verifier compares the proposal and the pinned
 baseline on the first 12 public AFDB development cases in ID order, seed 42.
 Reward is the positive part of the change in mean fixed-residue TM-score
@@ -58,7 +68,12 @@ from the job page. Use `--branch upstream/dev` in a fork.
 bin/hack-af import-trial --trial-id "${TRIAL_ID:?Set a trial UUID}" --check-only
 ```
 
-Review the patch before scoring or submitting. See the
+Review the patch before scoring or submitting. The trusted host can preserve
+a candidate, including a negative result, in the
+[commit archive](https://github.com/zhoubay/hack-af/blob/@BASE@/docs/experiment-archive.md).
+Preview with `bin/hack-af experiments publish --review "$REVIEW_DIR" --author "$LOGIN" --via-fork --show-patch`
+when using an existing direct fork. Review the exact commit and permission
+to share it before confirming. See the
 [trial and history guide](https://github.com/zhoubay/hack-af/blob/@BASE@/docs/trials.md)
 for Docker setup, independent review, opt-in PR submission and reverse lookup.
 Inside the sandbox, run `python -IB /opt/af/history.py --rule R005` to
@@ -69,7 +84,7 @@ task ID. Contributor totals list `static_reviews` separately from session
 `attempts`. Cite any earlier review you build on. For T003, write your own
 reading of the source before opening past reviews.
 [Research handoffs](https://github.com/zhoubay/hack-af/blob/@BASE@/docs/attempts.md)
-can be prepared on the host for local `contribute` sessions.
+can be prepared on the host for guided local `contribute` sessions.
 
 ## Hand off a local trial to GitHub
 
@@ -94,28 +109,38 @@ Read `check1000/review/review.md` and `check1000/review/changes.patch` under
 `$work`. Keep untrusted code and tests out of the host process. This command
 only compares the two revisions. To request a PR after review, follow the
 [host-side submission steps](https://github.com/zhoubay/hack-af/blob/@BASE@/docs/improve.zh-CN.md).
-Submission requires a fresh gain with complete validity on 100 or 1,000 public
-cases and an unchanged upstream. Maintainers decide whether to merge.
+An automatic PR requires a fresh comparison against current `dev` with all
+**1,000** development cases valid on both sides and a strictly higher mean
+fixed-residue TM-score. Neither a Harbor reward nor an archived measurement
+authorizes promotion. Maintainers decide whether to merge.
 
-This version is a fixed Git snapshot. If `dev` advances, use a matching task
-release or generate a new trial from the current upstream. Never edit
-`base_commit.txt` to reuse an old proposal.
+If `dev` advances, use `import-trial --archive-base "$base"` with the original
+trial and pinned SHA for historical review only. For promotion, use a
+matching task release or generate a new trial from the current upstream.
+Never edit `base_commit.txt` to reuse an old proposal.
 
 ## 中文说明
 
 如果只有浏览器或几分钟时间，有仓库访问权限即可按[网页审查指南](https://github.com/zhoubay/hack-af/blob/@BASE@/docs/browser.md)
 核对一项主张并在对应 Issue 分享证据，无需安装软件或运行 Harbor。
 
-本任务从 `dev` 提交 `@SHORT@` 出发，邀请贡献者通过 AI 提出一条可解释、可复测、可撤销的规则改动。
+本任务从 `dev` 提交 `@SHORT@` 出发，默认自由选题，允许重写整个预测器。规则编号可选，
+保留命令行接口和 `submission/RULES.md`。Hub 提供固定离线快照，任务无法直接访问 GitHub。
+可信宿主机可另建本地任务，用多个 `--from-commit` 组合提交，或用 `--reference-commit` 只读参考。
+希望按社区课题参与时，在 `contribute plan` 和 `contribute start` 上加 `--guided` 或 `--task T001`。
+
 先用 Oracle 核对原样提交，再开展模型实验。任务使用 12 对开发样本初筛，只导出提案。
-在可信宿主机上独立复测、审核差异后，再按贡献指南决定是否投稿。`dev` 更新后需使用相应的新快照。
+即使未提分，也能在宿主机预览并授权[归档提交](https://github.com/zhoubay/hack-af/blob/@BASE@/docs/experiment-archive.md#中文说明)。
+要自动提 PR，必须使用当前 `dev` 作为对照，独立复测全部 1,000 条开发样本，
+双方全部有效，且候选的平均固定残基 TM-score 严格提高。合并仍需审核。
+`dev` 前移后，原 Trial 可指定 `--archive-base` 在旧版上复测归档。要晋级请用最新基线重跑。
 已有托管 Trial 时可用 `bin/hack-af import-trial --trial-id "$TRIAL_ID" --check-only`，
 再按[中文试验指南](https://github.com/zhoubay/hack-af/blob/@BASE@/docs/trials.md#中文)独立复测。
 在任务内使用 `python -IB /opt/af/history.py --experiments` 查阅未计榜的实验记录。
 用 `--task T001` 查询审核过的研究、负向结果和后续引用。请把 T001 换成所选题号。
 静态审查次数 `static_reviews` 与研究会话次数 `attempts` 分开统计。后续实验可以引用启发它的审查记录。
 T003 请先写下独立的源码解读，再查阅前人的意见。
-本地 `contribute` 会话可以在宿主机准备[研究接力报告](https://github.com/zhoubay/hack-af/blob/@BASE@/docs/attempts.md#中文)。
+有关联课题的本地 `contribute` 会话可以在宿主机准备[研究接力报告](https://github.com/zhoubay/hack-af/blob/@BASE@/docs/attempts.md#中文)。
 正式盲评与社区开发分开进行。
 
 Original project code is available under MIT. See the bundled

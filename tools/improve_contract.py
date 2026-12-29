@@ -108,13 +108,14 @@ def collect(proposal: Path, base_commit: str) -> dict[str, bytes]:
             os.close(root)
     except OSError as exc:
         raise ValueError("Cannot capture proposal directory safely") from exc
-    for key in (*REPORTS, CATALOG, PIN, "submission/predict.py", "submission/RULES.md"):
+    for key in (*REPORTS, PIN, "submission/predict.py", "submission/RULES.md"):
         if key not in result:
             raise ValueError(f"Missing proposal file {key}")
     if result[PIN] not in (base_commit.encode(), (base_commit + "\n").encode()):
         raise ValueError("Proposal does not identify the pinned base commit")
     for key in ("experiments.json", "ablation.json", CATALOG):
-        _report(result[key])
+        if key in result:
+            _report(result[key])
     return result
 
 

@@ -1,0 +1,94 @@
+name: hack-af · Verify promotion workflow integrity
+on:
+  pull_request_target:
+    branches: [dev]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+# Run only the default branch's fixed metadata checks. Never check out a PR,
+# run PR code, consume artifacts, restore caches or delegate to another action.
+permissions: {}
+jobs:
+  verify:
+    if: github.repository == 'zhoubay/hack-af' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: write
+    steps:
+      - name: Bind workflow integrity to the PR head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          python3 -IB - <<'PY'
+          import json, os, re, subprocess, time
+
+          def require(ok, message):
+              if not ok:
+                  raise ValueError(message)
+
+          def sha(value):
+              require(isinstance(value, str) and re.fullmatch("[0-9a-f]{40}", value), "Invalid commit")
+              return value
+
+          def api(path, *fields):
+              return json.loads(subprocess.check_output(
+                  ["gh", "api", "repos/zhoubay/hack-af/" + path, *fields], timeout=20))
+
+          head, base = sha(os.environ["HEAD_SHA"]), sha(os.environ["GITHUB_SHA"])
+          number = os.environ["PR_NUMBER"]
+          require(re.fullmatch("[1-9][0-9]{0,9}", number), "Invalid PR number")
+
+          def status(state, description):
+              api("statuses/" + head, "-f", "context=Trusted promotion workflow",
+                  "-f", "state=" + state, "-f", "description=" + description)
+
+          def trees(oid):
+              response = api("git/trees/" + sha(oid))
+              require(response["truncated"] is False and response["sha"] == oid, "Incomplete tree")
+              return {r["path"]: (r["mode"], sha(r["sha"])) for r in response["tree"]}
+
+          def inspect(oid, parents=None):
+              commit = api("git/commits/" + oid)
+              require(commit["sha"] == oid, "Unexpected commit")
+              if parents is not None:
+                  require([p["sha"] for p in commit["parents"]] == parents, "Outdated test merge")
+              root = trees(commit["tree"]["sha"])
+              protected = ("benchmark", "benchmark.sha256", "tools", "Makefile")
+              evaluator = tuple(root[path] for path in protected)
+              workflows = trees(root[".github"][1])["workflows"]
+              return root["submission"], (workflows, evaluator)
+
+          def current():
+              for delay in (0, 2, 4, 8):
+                  time.sleep(delay)
+                  pr = api("pulls/" + number)
+                  require(pr["number"] == int(number) and pr["state"] == "open"
+                          and pr["base"]["repo"]["full_name"] == "zhoubay/hack-af"
+                          and pr["base"]["ref"] == "dev" and pr["head"]["sha"] == head,
+                          "PR changed")
+                  if pr["mergeable"] is True:
+                      break
+              else:
+                  raise ValueError("Missing test merge")
+              ref = api("git/ref/heads/dev")
+              require(ref["ref"] == "refs/heads/dev" and ref["object"]["type"] == "commit"
+                      and ref["object"]["sha"] == base, "dev moved")
+              return sha(pr["merge_commit_sha"])
+
+          status("pending", "Checking trusted workflow revision")
+          try:
+              merge = current()
+              program, trusted = inspect(base)
+              proposed, definitions = inspect(merge, [base, head])
+              require(program == proposed or trusted == definitions,
+                      "Separate workflow and evaluator updates from predictor changes")
+              require(current() == merge, "Test merge changed")
+          except Exception:
+              status("failure", "Refresh the PR and separate evaluator or workflow changes from predictor changes")
+              raise
+          status("success", "Predictor updates are separate from evaluator and workflow changes")
+          PY

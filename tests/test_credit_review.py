@@ -141,6 +141,16 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "inputs"):
                 review.reviewed(rows)
 
+    def test_only_catalog_is_optional_in_replication_source(self):
+        paths = ["submission", *review.EVALUATOR_INPUTS]
+        def tree(files):
+            return b"".join(b"object\t" + name.encode() + b"\0" for name in files)
+        with patch.object(review.revisions, "_git", return_value=tree(paths)):
+            self.assertEqual(review._source("a"*40), tree(paths))
+        with patch.object(review.revisions, "_git", return_value=tree([*paths[:-1], "rules/catalog.json"])):
+            with self.assertRaisesRegex(ValueError, "Incomplete replication"):
+                review._source("a"*40)
+
     def test_decline_needs_valid_change_and_proposal_needs_distinct_work(self):
         cases = [(experiment(1, change=0), self.negative), (experiment(1, change=0.125), self.negative),
                  (experiment(1, task="T003", change=0), self.proposal), (self.first, self.finding),

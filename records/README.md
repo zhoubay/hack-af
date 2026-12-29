@@ -66,9 +66,12 @@ a squash subject ending in `(#42)`, or a trailer such as `PR: #42, #43`.
 Display names are taken from Git metadata. Email fields are omitted.
 Write public-safe commit subjects and names.
 
-Rule changes are relative to the previous integrated snapshot. A rule can
-change because its catalog entry or a registered code symbol changed. This
-does not detect every possible behavior change. Review the complete patch.
+Use `submission_changed` to identify edits to any file inside the packaged
+submission. Review the complete patch. The optional `catalog_status` is
+`indexed`, `stale` for inherited annotations that no longer match, or `absent`
+when no catalog was supplied. The SHA-256 field is `null` only for absence.
+Rule changes compare entries and registered symbols across indexed revisions.
+Missing or outdated annotations give an empty rule diff.
 
 ## Choose a development tier
 
@@ -78,8 +81,8 @@ overlap. Check the results on the additional cases when reviewing a gain.
 | Tier | Public cases | When to use it | Receipt in `records/evidence/` |
 | --- | ---: | --- | --- |
 | `quick` | 12 | Get early feedback on a PR | `<revision>.json` |
-| `extended` | 100 | Check whether a change holds on the next 88 cases before merging | `<revision>.100.json` |
-| `full` | 1,000 | Review a milestone on the entire development set | `<revision>.1000.json` |
+| `extended` | 100 | Check whether a change holds on the next 88 cases | `<revision>.100.json` |
+| `full` | 1,000 | Verify a predictor change against the current development baseline before promotion | `<revision>.1000.json` |
 
 One commit can have all three receipts. Each report contributes only its
 complete panel. For example, a full report can show the first 12 cases in

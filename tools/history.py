@@ -54,17 +54,17 @@ def record(repo: Path, report: Path, revision: str, side: str):
 def _tree(repo, oid):
     """Return object IDs so changes outside the predictor do not trigger a re-audit."""
     tree = revisions._git(repo, "ls-tree", "-z", oid, "--", "submission",
-                          "rules/catalog.json", str(LEDGER))
+                          "rules/catalog.json", LEDGER.as_posix())
     entries = {}
     for item in tree.split(b"\0"):
         if item:
             meta, path = item.split(b"\t", 1)
             entries[path.decode("ascii")] = meta
-    return (entries.get("submission"), entries.get("rules/catalog.json")), entries.get(str(LEDGER))
+    return (entries.get("submission"), entries.get("rules/catalog.json")), entries.get(LEDGER.as_posix())
 
 
 def _entries(repo, oid):
-    data = revisions._git(repo, "ls-tree", "-r", "-l", "-z", oid, "--", str(LEDGER))
+    data = revisions._git(repo, "ls-tree", "-r", "-l", "-z", oid, "--", LEDGER.as_posix())
     entries = {}
     for entry in data.split(b"\0"):
         if not entry:
@@ -107,6 +107,7 @@ def _classify(row, receipt, size, panels):
 def build(repo: Path, tip="HEAD"):
     rows = {}
     known, catalog, cache = {}, {}, {}
+    prior_catalog, prior_submission = None, None
     previous = None
     for oid in lineage.first_parent(repo, None, tip):
         inputs, ledger = _tree(repo, oid)
@@ -117,14 +118,21 @@ def build(repo: Path, tip="HEAD"):
             if any(rev not in rows for rev, _ in current):
                 raise ValueError("Evidence must reference an earlier first-parent revision")
             known, previous = current, ledger
-        if inputs not in cache:
-            cache[inputs] = evidence.inspect(repo, oid)
-        source, updated = cache[inputs]
+        # A stale index can only be inherited. Reintroducing the same stale
+        # bytes after removing them must pass through the first-parent check.
+        key = inputs, prior_catalog == inputs[1]
+        if key not in cache:
+            cache[key] = evidence.inspect(repo, oid)
+        source, updated = cache[key]
+        status = rules.catalog_status(source["catalog_sha256"], updated)
         rows[oid] = {**lineage.metadata(repo, oid), **source,
+                     "submission_changed": source["submission_sha256"] != prior_submission,
+                     "catalog_status": status,
                      "rules": rules.changes(catalog, updated), "kind": "unscored",
                      "number": None, "panel": None, "score": None, "delta": None,
                      "valid_rate": None}
-        catalog = updated
+        catalog = updated or None
+        prior_catalog, prior_submission = inputs[1], source["submission_sha256"]
     panels = {}
     for oid, row in rows.items():
         row["evaluations"] = []
@@ -160,9 +168,10 @@ def markdown(history):
             lines.append(f"| {result['panel']} | {result['number']} | `{row['commit'][:12]}` | "
                          f"{result['score']:.6f} | {delta} | {people} |")
     lines += ["", "## All integrated revisions", "",
-              "Rule changes use + for new, ~ for modified and − for removed.", "",
-              "| Date | Commit | Contribution | Authors | PRs | Rules | Result |",
-              "| --- | --- | --- | --- | --- | --- | --- |"]
+              "Submission changes cover all packaged files. Optional annotations use + for new, "
+              "~ for modified and − for removed. Missing or stale annotations give no rule diff.", "",
+              "| Date | Commit | Contribution | Authors | PRs | Submission | Catalog | Result |",
+              "| --- | --- | --- | --- | --- | --- | --- | --- |"]
     for row in reversed(history["versions"]):
         changes = [prefix + key for category, prefix in
                    (("added", "+"), ("modified", "~"), ("removed", "−"))
@@ -172,8 +181,10 @@ def markdown(history):
         score = "<br>".join(
             f"{item['score']:.6f} · {item['valid_rate']:.1%} valid · {item['panel']}"
             for item in timeline.evaluations(row)) or "Unscored"
+        state = {True: "changed", False: "unchanged"}.get(row.get("submission_changed"), "—")
+        annotations = ", ".join(changes) or row.get("catalog_status", "—")
         lines.append(f"| {row['date'][:10]} | `{row['commit'][:12]}` | {_escape(row['subject'])} "
-                     f"| {people} | {prs} | {', '.join(changes) or '—'} | {score} |")
+                     f"| {people} | {prs} | {state} | {annotations} | {score} |")
     return "\n".join(lines) + "\n"
 
 

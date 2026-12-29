@@ -29,16 +29,15 @@ class ReplayTests(unittest.TestCase):
         git = improve_review._git
         git(cls.repo, "init", "--quiet", "--template=")
         files = {}
-        for name in ("submission", "rules"):
-            shutil.copytree(replay.ROOT / name, cls.repo / name)
-            for path in (cls.repo / name).rglob("*"):
-                if path.is_file():
-                    files[path.relative_to(cls.repo).as_posix()] = path.read_bytes()
+        shutil.copytree(replay.ROOT / "submission", cls.repo / "submission")
+        for path in (cls.repo / "submission").rglob("*"):
+            if path.is_file():
+                files[path.relative_to(cls.repo).as_posix()] = path.read_bytes()
         for name in ("benchmark/fixture", *credit_review.EVALUATOR_INPUTS[1:]):
             path = cls.repo / name
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(b"# synthetic evaluator identity\n")
-        git(cls.repo, "add", "submission", "rules/catalog.json", "tools", "benchmark")
+        git(cls.repo, "add", "submission", "tools", "benchmark")
         git(cls.repo, "commit", "-qm", "Control", timestamp=1700000000)
         cls.base = git(cls.repo, "rev-parse", "HEAD").decode().strip()
         files["submission/predict.py"] += b"\n# Synthetic replay handoff\n"

@@ -94,7 +94,9 @@ def start(root: Path, command: list[str], *, cwd: Path) -> dict:
                 worker = subprocess.Popen(
                     [sys.executable, "-IB", str(_SUPERVISOR), str(fd), *command[3:]],
                     cwd=cwd, pass_fds=(fd,), start_new_session=True, umask=0o077,
-                    env=_environment("--auto-pr" in command), stdin=subprocess.DEVNULL,
+                    env=_environment(any(flag in command for flag in
+                                         ("--auto-pr", "--from-commit", "--reference-commit"))),
+                    stdin=subprocess.DEVNULL,
                     stdout=log, stderr=subprocess.STDOUT)
             # Reap the child for long-lived callers. The CLI may exit immediately.
             threading.Thread(target=worker.wait, daemon=True).start()

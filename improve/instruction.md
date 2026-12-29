@@ -1,19 +1,21 @@
 # Improve the hack-af community predictor
 
-Start from commit `@BASE@`. Make one small, explainable improvement that
-raises the mean fixed-residue TM-score on public AFDB examples while keeping
-all predictions valid. Do not memorize examples or tune against case IDs.
+Contribute one complete, explainable predictor commit. The comparison baseline is
+`@BASE@`. An experiment may span several functions, change multiple files,
+or replace the algorithm. Test a hypothesis, including negative results.
+Do not memorize examples or tune against case IDs.
 
 ## Workspace
 
-Work in `/app/repo`. It includes the current predictor, catalog and selected
+Work in `/app/repo`. It includes a starting predictor, optional catalog and selected
 documentation. The original snapshot at `/opt/base` and the manifest at
 `/opt/af/base.json` are read-only. This is an offline task. Leave Git, GitHub,
 credentials, publishing and private evaluation to the organizer.
 
-1. Read `submission/RULES.md`, `rules/catalog.json` and the existing code.
-   State a hypothesis and identify the affected rule IDs.
-2. Edit `submission/` and `rules/catalog.json`. Preserve the interface
+1. Read `submission/RULES.md` and the code. Document the changed behavior,
+   assumptions, provenance and limitations. Legacy rule IDs are optional.
+2. Edit `submission/`. You may update or remove the optional `rules/catalog.json`.
+   Preserve the interface
    `python predict.py --input FILE --output FILE --seed INT`. Given a single
    FASTA sequence, emit a deterministic chain A PDB with N, CA, C and O at
    every residue in order. Invalid geometry and program failures score zero.
@@ -89,7 +91,7 @@ can reverse the direction of the measured effect.
 
 Create these UTF-8 reports in `/app/repo`. Keep each under 64 KiB.
 
-- `proposal.md` explains the hypothesis, rule changes, tradeoffs, source
+- `proposal.md` explains the hypothesis, algorithm changes, tradeoffs, source
   credits and AI assistance. Exclude personal details and credentials.
 - `experiments.json` records panel sizes, settings, measurements and failures.
 - `ablation.json` explains what was disabled and the measured effect.
@@ -101,7 +103,7 @@ Existing tests cannot be replaced. Their paths are listed under
 `reserved_tests` in `/opt/af/base.json`.
 
 Finally run `python /opt/af/finish.py` once to validate and copy the complete
-submission, catalog, optional tests, reports and `base_commit.txt` to
+submission, optional catalog and tests, reports and `base_commit.txt` to
 `/app/proposal`. Harbor transfers only that directory. Do not include links,
 archives, caches or other files.
 
@@ -109,5 +111,7 @@ The separate verifier rechecks the proposal and reruns both predictors on
 the first @LIMIT@ public cases by ID, seed 42, timeout 120 seconds per case.
 Positive gain in the mean fixed-residue TM-score is rewarded only when both
 have 100% validity. A tie, regression or rejection earns zero. The host
-independently checks candidates before any PR. Public results do not establish
+independently checks all 1,000 cases against current dev before automatic
+submission. A fresh full gain with both sides valid is required to merge
+a predictor. Public results do not establish
 blind performance or white-box eligibility.

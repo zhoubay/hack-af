@@ -22,12 +22,28 @@ repository's own `dev` branch. See the [branch policy](docs/branch-policy.md).
 Use a coding agent with repository access. No global skill installation is required.
 
 On Windows, run `.\bin\hack-af.cmd contribute plan --level auto` in PowerShell.
-Native Windows supports Level 1 reviews. See the [Windows guide](docs/windows.md)
+Native Windows supports Level 1 reviews and `.\bin\hack-af.cmd experiments list`.
+See the [Windows guide](docs/windows.md)
 for draft validation, research history and the Linux experiment requirements.
 
-**Recommended · Submit one contribution**
+**Recommended · Continue an experiment**
 
-> Follow SKILL.md on the dev branch of zhoubay/hack-af. Choose a task and submit one contribution in this session with a 30-minute agent budget.
+> Follow SKILL.md in zhoubay/hack-af. Use this session for up to 30 minutes to explore one or more archived commits, starting from dev if none exist. After a privacy check, submit the complete candidate, attribution and measurement for archival even if it loses. Do not open a PR.
+
+This authorizes disclosure of the commit including Git author metadata. For a private run ask for a local preview only. Use Linux, Docker and Harbor with the current agent. A contributor can use a fork for maintainer import. See [archive and reuse](docs/experiment-archive.md).
+
+A contribution is one complete candidate commit. Rewrite the algorithm or edit several files together. Keep an explanation and reproducible sources. Rule IDs are optional. Each measurement has its own record. Official `exp/` tags retain unmerged versions after their branches disappear.
+
+```sh
+bin/hack-af experiments list
+bin/hack-af improve --from-commit "$A" --from-commit "$B" --reference-commit "$C" --prepare-only
+```
+
+Choose full SHAs or measurement IDs. Keep only A to resume one program. B adds its own changes and C is for reading. If changes conflict, pass B as a reference and reconcile them explicitly in the sandbox. For promotion the trusted evaluator compares the proposed merge against current `dev` on all 1,000 public cases. Both versions must be fully valid and the candidate mean TM-score strictly higher. A new base or head requires a fresh check. Archiving alone opens no PR.
+
+**Alternative · Guided task or browser review**
+
+> Follow SKILL.md on the dev branch of zhoubay/hack-af. Choose a guided task and submit one contribution in this session with a 30-minute agent budget.
 
 The agent chooses one way to submit. A qualifying result goes to `dev` as
 a PR, including a fork and topic push if needed. Otherwise the agent shares
@@ -106,7 +122,7 @@ or posts a score to the private `blind-v1` board.
 
 ## How to take part
 
-1. **Read a decision.** Pick a rule in [the catalog](rules/catalog.json).
+1. **Read a decision.** Read the program or use [legacy annotations](rules/README.md).
    Find its code, dependencies, source and limitations. See how the
    [V0 statistics](rules/provenance.md) were computed.
 2. **Change one thing.** Build on another contributor's commit, give credit
@@ -159,7 +175,7 @@ make start
 
 No GPU, Docker or Harbor login is needed for this step. To verify all
 780 original counts on the unchanged V0 predictor, run `make verify-v0`.
-Then try [the R006 walkthrough](docs/first-pr.md). It includes a fork, a
+Then try [the first commit walkthrough](docs/first-pr.md). It includes a fork, a
 small auditable change and a comparison with a known expected result.
 
 ## Compare predictions locally
@@ -178,9 +194,9 @@ make package ZIP=build/my-rule.zip
 
 | Tier | Cases per version | Suggested use | GitHub trigger |
 | --- | ---: | --- | --- |
-| `quick` | 12 | Catch failures and get early feedback | Automatic on PRs targeting `dev` |
+| `quick` | 12 | Catch failures and get early feedback | Local or manual |
 | `extended` | 100 | Check an apparent gain on the next 88 cases | Manual |
-| `full` | 1,000 | Review a milestone on all public development cases | Manual |
+| `full` | 1,000 | Required for any `submission/` change | Automatic on predictor PRs, optional manual preview |
 
 Change `TIER` to select another row. Set `OUT` to a fresh directory for repeat
 runs. Omitting both selectors still runs 12 cases in `build/comparison`.
@@ -210,7 +226,7 @@ each side once on 1,000 inputs. It reports the first 12, first 100 and all
 1,000 scores, plus the disjoint additions at ranks 13–100 and 101–1,000.
 The three totals overlap. Look for gains that reverse on the added cases.
 The JSON fields `tier` and `breakdown` describe the same views. Mixed directions
-prompt review, and the original validity checks still determine the exit code.
+prompt review. An incomplete panel, any invalid output, a tie or a loss blocks promotion.
 
 To request a larger run, see the [maintainer steps](CONTRIBUTING.md#request-a-larger-comparison).
 
@@ -225,7 +241,7 @@ No job publishes a blind result, writes to a PR or merges code.
 | Path | Purpose |
 | --- | --- |
 | [submission/RULES.md](submission/RULES.md) | Executable predictor's assumptions, formulas and limitations |
-| [rules/catalog.json](rules/catalog.json) | Stable rule IDs, code symbols, dependencies and evidence |
+| [rules/catalog.json](rules/catalog.json) | Optional legacy annotations and evidence |
 | [rules/provenance.md](rules/provenance.md) | Rebuild the original statistics from public data |
 | [benchmark.sha256](benchmark.sha256) | File digests for the practice kit from AF-Contest 1.0.0-rc.1 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Forks, experiments, review, attribution and rollback |

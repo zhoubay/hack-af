@@ -52,7 +52,7 @@ class PolicyTests(unittest.TestCase):
         self.enterContext(redirect_stdout(StringIO()))
 
     def test_separate_owner_and_non_bypassable_review_rules(self):
-        owner, dev, main = policy.rulesets(42)
+        owner, dev, main, integrity, immutable, publish = policy.rulesets(42)
         self.assertEqual(owner["bypass_actors"], [
             {"actor_id": 42, "actor_type": "User", "bypass_mode": "pull_request"}])
         self.assertEqual([r["type"] for r in owner["rules"]], ["update"])
@@ -64,24 +64,52 @@ class PolicyTests(unittest.TestCase):
             self.assertEqual(set(by_type), {"non_fast_forward", "deletion", "pull_request", "required_status_checks"})
             self.assertEqual(by_type["pull_request"]["allowed_merge_methods"], ["merge"])
             status = by_type["required_status_checks"]
+            self.assertIs(status["strict_required_status_checks_policy"], branch == "dev")
             self.assertEqual(status["required_status_checks"],
                              [{"context": policy.CHECKS[branch], "integration_id": policy.ACTIONS}])
+        self.assertEqual(integrity["conditions"], dev["conditions"])
+        self.assertEqual(integrity["bypass_actors"], [])
+        self.assertEqual(integrity["rules"], [{"type": "required_status_checks", "parameters": {
+            "strict_required_status_checks_policy": True,
+            "required_status_checks": [{"context": "Trusted promotion workflow", "integration_id": policy.ACTIONS}],
+        }}])
+        for spec in (immutable, publish):
+            self.assertEqual(spec["target"], "tag")
+            self.assertEqual(spec["conditions"]["ref_name"],
+                             {"include": ["refs/tags/exp/*", "refs/tags/exp/**/*"], "exclude": []})
+        self.assertEqual(immutable["bypass_actors"], [])
+        self.assertEqual([r["type"] for r in immutable["rules"]], ["update", "deletion"])
+        self.assertEqual(publish["rules"], [{"type": "creation"}])
+        self.assertEqual(publish["bypass_actors"], [{"actor_id": 42, "actor_type": "User", "bypass_mode": "always"}])
+
+    def test_upgrade_preserves_live_checks_and_blocks_bypass_of_tag_immutability(self):
+        api = GitHub()
+        api.repo["default_branch"] = "dev"
+        existing = policy.rulesets(42)
+        api.rules = {i: dict(id=i, **spec) for i, spec in enumerate(existing[:3], 1)}
+        policy.configure(api, True)
+        self.assertEqual([body for _, _, body in api.writes], existing[3:])
+        api.writes.clear()
+        api.rules[5]["bypass_actors"] = deepcopy(api.rules[6]["bypass_actors"])
+        with self.assertRaisesRegex(policy.Failure, "immutable experiments"):
+            policy.configure(api)
+        self.assertFalse(api.writes)
 
     def test_resume_after_github_omits_update_parameters(self):
         api = GitHub()
-        existing, dev, main = policy.rulesets(42)
+        existing, *remaining = policy.rulesets(42)
         existing["rules"] = [{"type": "update"}]
         api.rules[1] = dict(id=1, **existing)
         policy.configure(api, True)
         self.assertEqual([body for _, _, body in api.writes],
-                         [dev, main, {"default_branch": "dev"}])
+                         [*remaining, {"default_branch": "dev"}])
         api.writes.clear()
         policy.configure(api, True)
         policy.configure(api)
         self.assertFalse(api.writes)
 
     def test_only_empty_update_parameters_can_mean_disabled(self):
-        owner, dev, _ = policy.rulesets(42)
+        owner, dev = policy.rulesets(42)[:2]
         update, = owner["rules"]
         self.assertTrue(policy.matches({"type": "update", "parameters": {}}, update))
         for value in (True, 0, "false", None):
@@ -104,7 +132,7 @@ class PolicyTests(unittest.TestCase):
             policy.configure(api)
         self.assertFalse(api.writes)
         policy.configure(api, True)
-        self.assertEqual([m for m, _, _ in api.writes], ["POST"] * 3 + ["PATCH"])
+        self.assertEqual([m for m, _, _ in api.writes], ["POST"] * 6 + ["PATCH"])
         self.assertEqual(api.repo["default_branch"], "dev")
         api.writes.clear()
         policy.configure(api)

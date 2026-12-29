@@ -85,6 +85,26 @@ class ResearchHistoryTests(unittest.TestCase):
         self.assertEqual(change["before"]["field_sha256"], change["after"]["field_sha256"])
         self.assertEqual(row["version"]["evaluations"], [])
 
+    def test_historical_ids_survive_unindexed_rewrites(self):
+        self.src.write_text("def rewrite(): pass\n")
+        rewrite = self.commit("A new approach")
+        (self.repo / "rules/catalog.json").unlink()
+        end = self.commit("Remove annotations")
+        self.git("update-ref", "refs/remotes/origin/dev", end)
+        view = self.cli("--diff", self.tip, rewrite)
+        self.assertTrue(view["submission_changed"])
+        self.assertEqual(view["after"]["catalog_status"], "stale")
+        self.assertEqual(view["rule_patch"], {})
+        self.assertEqual(self.cli("--commit", end)["version"]["catalog_status"], "absent")
+        self.assertEqual(len(self.cli("--rule", "R001")["changes"]), 2)
+        self.git("checkout", self.tip, "--", "rules/catalog.json")
+        self.src.write_text("X = 3\n")
+        restored = self.commit("Restore the index")
+        self.git("update-ref", "refs/remotes/origin/dev", restored)
+        selected = self.cli("--rule", "R001")
+        self.assertEqual(len(selected["changes"]), 2)
+        self.assertEqual(selected["reindexed"][0]["commit"], restored)
+
     def test_only_unambiguous_known_object_ids(self):
         reader = research._viewer()
         rows = [{"commit": "a" * 40}, {"commit": "a" * 39 + "b"}]

@@ -20,7 +20,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
 from tools import attempt_sharing, community, dev_branch, doctor, improve, improve_publish, publish_preflight
-from tools import quota, quota_host, research_refs, session_client
+from tools import experiment_inputs, quota, quota_host, research_refs, session_client
 
 if os.name == "posix":
     from tools import session_supervisor as supervisor
@@ -35,11 +35,14 @@ def options():
     parser = argparse.ArgumentParser(prog="hack-af contribute", description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     shared = argparse.ArgumentParser(add_help=False)
-    shared.add_argument("--task", help="Curated task ID. Defaults to the community suggestion.")
+    guide = shared.add_mutually_exclusive_group()
+    guide.add_argument("--task", help="Opt into a curated task. Experiments otherwise use open commit research.")
+    guide.add_argument("--guided", action="store_true", help="Use the community's suggested task")
+    experiment_inputs.options(shared)
     shared.add_argument("--branch", help="Trusted remote/dev. Prefer upstream/dev in a fork.")
     shared.add_argument("--budget", type=improve.seconds, default=1800, help="Agent time only (default 30m)")
     shared.add_argument("--auto-pr", action="store_true",
-                        help="Preflight GitHub and authorize eligible submission to dev after 100 cases")
+                        help="Preflight GitHub and authorize eligible submission after all 1,000 cases")
     shared.add_argument("--online", action="store_true", help="Include live GitHub coordination (read only)")
     quota_host.options(shared)
     quota_host.options(sub.add_parser("quota", allow_abbrev=False,
@@ -119,6 +122,8 @@ def _select(args, suggestion):
 
 
 def _static_plan(args, reason):
+    if args.starts or args.references_only:
+        raise ValueError("An archived predictor requires a Linux experiment. No static review substituted.")
     item = _select(args, "suggested_review")
     task = item["id"]
     assignment = community.task_spec(task).get("static_review")
@@ -148,6 +153,7 @@ def prepare(args):
 
 
 def _prepare(args, decision=None):
+    experiment_inputs.validate(args.starts, args.references_only)
     cached = getattr(args, "no_fetch", False)
     if cached and (args.action != "plan" or args.auto_pr or args.online):
         raise ValueError("Cached planning cannot use GitHub or authorize submission")
@@ -198,13 +204,18 @@ def _prepare(args, decision=None):
     if args.auto_pr:
         github = publish_preflight.inspect(ROOT, main=branch, base=base)
         failed = failed or github["status"] not in ("read_checks_passed", "fork_creation_possible")
-    item = _select(args, "suggested_submission" if args.auto_pr else "suggested_task")
-    chosen = item["id"]
+    guided = args.task or args.guided
+    item = _select(args, "suggested_submission" if args.auto_pr else "suggested_task") if guided else None
+    chosen = item["id"] if item else None
+    if chosen == "T003" and args.starts:
+        raise ValueError("Read-only audit cannot replace the starting predictor")
     return dict(status="blocked" if failed else ("cached" if cached else "planned"),
                 level=3 if args.auto_pr else 2,
                 branch=branch, base_commit=base, agent="session", task=chosen,
-                assignment=community.task_prompt(chosen), coordination=item["status"], issue=item["issue"],
-                budget_sec=args.budget, tier="extended" if args.auto_pr else "quick",
+                assignment=community.task_prompt(chosen) if chosen else "Explore a complete predictor commit.",
+                coordination=item["status"] if item else "independent", issue=item["issue"] if item else None,
+                starts=args.starts, references_only=args.references_only,
+                budget_sec=args.budget, tier="full" if args.auto_pr else "quick",
                 auto_pr=args.auto_pr, checks=checks, github=github)
 
 
@@ -239,6 +250,9 @@ def receipt(directory):
         raise ValueError("Unexpected run ID")
     row = {k: plan[k] for k in ("run", "started_at", "task", "issue", "base_commit",
                                 "budget_sec", "auto_pr", "tier")}
+    for key in ("starts", "references_only"):
+        if plan.get(key):
+            row[key] = plan[key]
     if "quota_policy" in plan:
         row["quota_policy"] = asdict(quota.Policy(**plan["quota_policy"]))
         if (directory / quota_host.NOTE).is_file():
@@ -279,7 +293,8 @@ def launch(plan):
         fcntl.flock(fd, fcntl.LOCK_EX)
         for row in runs(folder):
             if (row["status"] in ACTIVE and row["task"] == plan["task"]
-                    and row["base_commit"] == plan["base_commit"]):
+                    and row["base_commit"] == plan["base_commit"]
+                    and all(row.get(k, []) == plan.get(k, []) for k in ("starts", "references_only"))):
                 if any(row.get(k) != plan.get(k) for k in ("budget_sec", "auto_pr", "quota_policy")):
                     raise ValueError(f"An active run {row['run']} has a different budget or PR policy. "
                                      "Inspect its status. No options have changed.")
@@ -305,8 +320,13 @@ def launch(plan):
         command = [sys.executable, "-IB", str(ROOT / "tools/improve.py"), "improve",
                    "--agent", "session", "--branch", plan["branch"], "--no-fetch",
                    "--base", plan["base_commit"], "--budget", str(plan["budget_sec"]),
-                   "--research-task", plan["task"], "--tier", plan["tier"],
+                   "--tier", plan["tier"],
                    "--out", str(directory / "trial")]
+        if plan["task"]:
+            command.extend(["--research-task", plan["task"]])
+        for key, option in (("starts", "--from-commit"), ("references_only", "--reference-commit")):
+            for oid in plan.get(key, []):
+                command.extend([option, oid])
         if plan["auto_pr"]:
             command.append("--auto-pr")
         state = supervisor.start(directory, command, cwd=ROOT)
@@ -343,10 +363,14 @@ def outcome(directory, row, online):
             or run["tier"] != row["tier"] or result.get("research_task") != row["task"]
             or not re.fullmatch("[a-f0-9]{40}", result["candidate_commit"])):
         raise ValueError("Trial result does not match this run")
-    summary = {k: result[k] for k in ("candidate_commit", "delta", "eligible", "publication", "harbor")
+    summary = {k: result[k] for k in ("candidate_commit", "start_commit", "parents", "delta",
+                                      "eligible", "publication", "harbor")
                if k in result}
     summary["result"] = result["status"]
     summary["review"] = str((trial / "review/review.md").relative_to(ROOT))
+    summary["archive_preview"] = ("bin/hack-af experiments publish --review "
+                                  + str((trial / "review").relative_to(ROOT)) + " --author LOGIN")
+    summary["archive_hint"] = "Use --via-fork for owner import from your existing direct fork."
     if result.get("publication") == "unconfirmed":
         summary["attention"] = "Check the candidate branch and PR before retrying. No automatic resubmission."
     if "pull_request" in result:
@@ -400,6 +424,9 @@ def dispatch(args):
     if "replay_of" in row and args.action not in ("report", "share", "status"):
         raise ValueError("Replay is complete. Use status, report or share.")
     if args.action in ("report", "share", "export"):
+        if row["task"] is None:
+            raise ValueError("For open experiments use experiments publish --review "
+                             f"build/contributions/{row['run']}/trial/review --author LOGIN to preview")
         with supervisor._exclusive(directory):
             state = _status(directory, row)["status"]
             if args.action == "report":
@@ -417,7 +444,7 @@ def dispatch(args):
     elif args.action == "finish":
         approval = None
         if args.references is not None:
-            if not row["auto_pr"] or read(directory, "plan.json").get("supports_references") is not True:
+            if not row["task"] or not row["auto_pr"] or read(directory, "plan.json").get("supports_references") is not True:
                 raise ValueError("References require a session started with --auto-pr and reference support")
             approval = research_refs.preview(ROOT, row["task"], row["base_commit"], args.references,
                                              args.confirm_references, run=row["run"])

@@ -67,7 +67,7 @@ def _candidate(repo, base, files, work):
         meta, name = line.split(b"\t", 1)
         mode, blob, _ = meta.split()
         modes[name] = mode
-        if name.startswith(b"submission/"):
+        if name.startswith(b"submission/") or name == CATALOG.encode():
             key = name.decode("ascii")
             old[key] = _git(work, "cat-file", "blob", blob.decode())
             if key not in files:  # Complete replacement of submission, overlay tests.
@@ -91,6 +91,7 @@ def _candidate(repo, base, files, work):
     tree = _git(work, "write-tree").decode().strip()
     # Repeated reviews of the same bytes must yield the same candidate ID.
     timestamp = int(_git(work, "show", "-s", "--format=%ct", base)) + 1
+    # Keep the original message bytes so legacy reviews retain their SHA.
     candidate = _git(work, "commit-tree", tree, "-p", base, "-m",
                      "Propose a Harbor rule experiment", timestamp=timestamp).decode().strip()
     _git(work, "update-ref", "refs/heads/proposal", candidate)
@@ -123,7 +124,13 @@ def _compare(repo, base, candidate, out, tier, check_only, runner_image, scorer_
 
 
 def eligible(review: dict) -> bool:
-    """Gate a PR from an in-memory host result. This never authenticates a file."""
+    """Only a fresh full panel can authorize publication, never an archived score."""
+    return (review.get("tier") == "full" and not review.get("archive_only")
+            and positive_measurement(review))
+
+
+def positive_measurement(review: dict) -> bool:
+    """Also understand legacy 100-case reports for reading old evidence only."""
     try:
         gain = reward(review["base_score"], review["candidate_score"],
                       review["base_valid_rate"], review["candidate_valid_rate"])
@@ -194,16 +201,20 @@ def _markdown(result):
         ])
     lines.extend([
         "", "See [paired evidence](comparison/comparison.md) for rule changes and case statistics.",
-        "PRs require a positive gain on 100 or 1,000 cases with both sides fully valid.",
+        "PRs require a positive gain on all 1,000 development cases with both sides fully valid.",
         "Agent notes, experiments and ablations are unverified. Proposed tests have not run.",
         "A maintainer still reviews white-box eligibility and provenance.", "",
     ])
+    if "parents" in result:
+        lines.extend(["Exploration start: `" + result["start_commit"] + "`",
+                      "Archived inputs: " + ", ".join(result["parents"]), ""])
     if "harbor" in result:
         lines.extend([trial_links.markdown(result), ""])
     return "\n".join(lines)
 
 
 def review(repo: Path, base_commit: str, proposal: Path, out: Path, *, tier="quick",
+           lineage=None, archive_only=False,
            check_only=False, harbor=None, trial_check=None, research_task=None,
            runner_image="hack-af-runner:rc1", scorer_image="hack-af-scorer:rc1") -> dict:
     """Independently score a candidate, leaving the source repository untouched."""
@@ -233,6 +244,12 @@ def review(repo: Path, base_commit: str, proposal: Path, out: Path, *, tier="qui
         }
         if research_task is not None:
             result["research_task"] = research_task
+        if lineage:
+            result.update(start_commit=lineage["start_commit"], parents=lineage["parents"],
+                          parent_experiments=lineage["parent_experiments"],
+                          combined_commits=lineage["combined_commits"])
+        if archive_only:
+            result["archive_only"] = True
         if trial_check is not None:
             for side in ("base", "candidate"):
                 if trial_check[side]["submission_sha256"] != data["sources"][side]["submission_sha256"]:

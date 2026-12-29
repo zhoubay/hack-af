@@ -14,7 +14,8 @@ import uuid
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
-from tools import dev_branch, improve_publish, improve_review, improve_task, milestone, research_refs, tiers, trial_links
+from tools import (dev_branch, experiment_inputs, improve_publish, improve_review, improve_task,
+                   milestone, research_refs, revisions, tiers, trial_links)
 
 
 def seconds(value):
@@ -37,7 +38,7 @@ def options():
     p.add_argument("--base", help="Require this exact baseline SHA")
     p.add_argument("--out", type=Path, help="Fresh run directory")
     p.add_argument("--check-only", action="store_true", help="Inspect the proposal without scoring or publishing")
-    p.add_argument("--tier", choices=tiers.SIZES, help="Default quick, or extended with --auto-pr")
+    p.add_argument("--tier", choices=tiers.SIZES, help="Default quick. Only full is allowed with --auto-pr.")
     p.add_argument("--runner-image", default="hack-af-runner:rc1")
     p.add_argument("--scorer-image", default="hack-af-scorer:rc1")
     p.add_argument("--auto-pr", action="store_true",
@@ -47,11 +48,14 @@ def options():
     source = remote.add_mutually_exclusive_group(required=True)
     source.add_argument("--trial-id", type=trial_links.identifier, help="Harbor Hub trial UUID")
     source.add_argument("--local-dir", type=Path, help="Local trial directory containing result.json and lock.json")
+    remote.add_argument("--archive-base", metavar="SHA",
+                        help="Recheck a historical trial on its original dev ancestor for archival only")
     remote.set_defaults(agent=None, rounds=1, budget=None, model=None,
                         proposal=None, prepare_only=False, dry_run=False, importing=True,
-                        research_task=None, references=None, confirm_references=None)
+                        research_task=None, references=None, confirm_references=None, starts=[], references_only=[])
     p = sub.add_parser("improve", parents=[p], description=__doc__)
-    p.set_defaults(importing=False, trial_id=None, local_dir=None)
+    p.set_defaults(importing=False, trial_id=None, local_dir=None, archive_base=None)
+    experiment_inputs.options(p)
     p.add_argument("--research-task", help="Select a curated assignment for a new local trial")
     research_refs.options(p)
     mode = p.add_mutually_exclusive_group()
@@ -67,6 +71,13 @@ def options():
 
 def validate(args):
     dev_branch.ref(args.branch, for_pr=args.auto_pr or args.importing)
+    experiment_inputs.validate(args.starts, args.references_only)
+    if (args.starts or args.references_only) and (args.proposal or args.rounds != 1):
+        raise ValueError("Choose archived inputs for a new single-round experiment")
+    if args.starts and args.research_task == "T003":
+        raise ValueError("A read-only audit cannot start from an alternate predictor")
+    if args.archive_base and (args.auto_pr or not re.fullmatch("[a-f0-9]{40}", args.archive_base)):
+        raise ValueError("--archive-base needs an exact historical dev SHA and cannot publish a PR")
     if args.references is not None and not (args.auto_pr and args.research_task):
         raise ValueError("Use --references with --research-task and --auto-pr")
     if args.confirm_references is not None and args.references is None:
@@ -77,8 +88,8 @@ def validate(args):
         raise ValueError("Multiple rounds are local trials only")
     if args.check_only and not (args.proposal or args.importing):
         raise ValueError("--check-only requires --proposal")
-    if args.auto_pr and (args.dry_run or args.prepare_only or args.check_only or args.tier == "quick"):
-        raise ValueError("Publishing requires a fresh extended or full comparison")
+    if args.auto_pr and (args.dry_run or args.prepare_only or args.check_only or args.tier not in (None, "full")):
+        raise ValueError("Publishing requires a fresh full 1,000-case comparison")
     if args.auto_pr and (args.runner_image, args.scorer_image) != (
             "hack-af-runner:rc1", "hack-af-scorer:rc1"):
         raise ValueError("Use the standard public evaluator images for PRs")
@@ -92,7 +103,7 @@ def validate(args):
             raise ValueError("Use a provider/model identifier with terminus-2")
     elif args.model:
         raise ValueError("Use --model only when starting an agent")
-    args.tier = args.tier or ("extended" if args.auto_pr else "quick")
+    args.tier = args.tier or ("full" if args.auto_pr else "quick")
 
 
 def pin(repo, branch, no_fetch, expected):
@@ -184,16 +195,17 @@ def read_trial(trial, base, *, run=None):
     return proposal, check
 
 
-def advance(repo, review_dir, result, dest):
-    """Rebuild an experimental dev branch without touching the contributor's Git index."""
-    candidate = result["candidate_commit"]
+def local_seed(repo, review_dir, result, dest):
+    """Expose the previous winner as input while keeping every bundle based on pinned dev."""
+    candidate, base = result["candidate_commit"], result["base_commit"]
     dest.mkdir()
     improve_publish._verify_bundle(repo, review_dir / "candidate.bundle", dest, result)
     ref = dev_branch.ref(dev_branch.TARGET)
-    improve_review._git(dest, "update-ref", ref, candidate)
-    if milestone._ref(dest, ref) != candidate:
-        raise ValueError("Failed to advance the temporary baseline")
-    return candidate
+    improve_review._git(dest, "update-ref", ref, base)
+    # When sharing, resolve the earlier round only after the contributor has
+    # authorized its own archive record. No implicit publication of private inputs.
+    return dict(start_commit=candidate, parents=[candidate], combined_commits=[candidate],
+                bases=[base], parent_experiments=None)
 
 
 def _assign(path, task_id, base):
@@ -243,18 +255,23 @@ def run(args, *, supervised=False):
     # the independent comparison qualifies. The session never sees this client.
     preview_only = args.references is not None and args.confirm_references is None
     publisher = improve_publish.GitHub() if args.auto_pr and not preview_only else None
-    if args.auto_pr and args.agent == "session" and __name__ == "__main__":
-        # This CLI process holds the client. Git, Docker and Harbor do not need its API token.
-        for key in ("GH_TOKEN", "GITHUB_TOKEN"):
-            os.environ.pop(key, None)
     repo, branch = args.repo.resolve(strict=True), args.branch
     base = pin(repo, branch, args.no_fetch, args.base)
+    if args.archive_base:
+        if args.archive_base not in revisions._git(repo, "rev-list", "--first-parent", base).decode().split():
+            raise ValueError("Archive base must be on the official development history")
+        base = args.archive_base
     references = None
     if args.references is not None:
         approval = research_refs.preview(repo, args.research_task, base, args.references, args.confirm_references)
         if preview_only:
             return approval
         references = approval["references"]
+    lineage = experiment_inputs.resolve(repo, base, args.starts, args.references_only)
+    if __name__ == "__main__" and (args.agent == "session" or lineage):
+        # Archive reads are finished. Only the host publisher retains a credential.
+        for key in ("GH_TOKEN", "GITHUB_TOKEN"):
+            os.environ.pop(key, None)
     out = (args.out or ROOT / "build" / ("i-" + uuid.uuid4().hex[:10])).absolute()
     if out.exists() or out.is_symlink() or out.resolve().is_relative_to((repo / "submission").resolve()):
         raise ValueError("Use a new output directory outside submission/")
@@ -269,11 +286,16 @@ def run(args, *, supervised=False):
     records = []
     summary = {"start": base, "agent": label, "budget_sec": args.budget,
                "tier": args.tier, "rounds": records, "official": False}
+    if lineage:
+        summary["exploration"] = lineage
+    best_delta = 0
     with TemporaryDirectory(prefix="relay-", dir=out) as tmp:
         for index in range(1, args.rounds + 1):
             work = out if args.rounds == 1 else out / f"round-{index:02d}"
             task = work / "hack-af-improve"
             row = {"base_commit": base}
+            if lineage:
+                row.update(start_commit=lineage["start_commit"], parents=lineage["parents"])
             if args.research_task:
                 row["research_task"] = args.research_task
             records.append(row)
@@ -296,12 +318,12 @@ def run(args, *, supervised=False):
                     origin = trial_links.local(trial_dir, base, local_run)
                 proposal, check = read_trial(trial_dir, base, run=local_run)
             elif not proposal:
-                improve_task.build(repo, base, task, main=branch)
+                improve_task.build(repo, base, task, main=branch, lineage=lineage)
                 if args.research_task:
                     _assign(task / "instruction.md", args.research_task, base)
                 if index > 1:
                     last = records[-2]
-                    summary_keys = ("base_commit", "candidate_commit", "status", "delta", "next_base")
+                    summary_keys = ("base_commit", "candidate_commit", "status", "delta", "next_start")
                     outcome = {k: last[k] for k in summary_keys}
                     with (task / "instruction.md").open("a") as instructions:
                         instructions.write("\n## Last local experiment\n\n")
@@ -326,23 +348,28 @@ def run(args, *, supervised=False):
             result = improve_review.review(
                 repo, base, proposal, evidence, tier=args.tier, check_only=args.check_only,
                 runner_image=args.runner_image, scorer_image=args.scorer_image,
-                harbor=origin, trial_check=check, research_task=args.research_task)
+                harbor=origin, trial_check=check, research_task=args.research_task,
+                **({"lineage": lineage} if lineage else {}),
+                **({"archive_only": True} if args.archive_base else {}))
             row.update({key: result[key] for key in
                         ("candidate_commit", "status", "eligible", "delta", "patch_sha256")})
             row["next_base"] = base
+            row["next_start"] = lineage["start_commit"] if lineage else base
             if args.auto_pr:
                 row["publication"] = "unconfirmed" if result["eligible"] else "not_eligible"
-            if index < args.rounds and result["status"] == "improved":
+            if (index < args.rounds and result["status"] == "improved"
+                    and result["delta"] > best_delta):
                 dest = Path(tmp) / str(index)
-                base = advance(repo, evidence, result, dest)
+                lineage = local_seed(repo, evidence, result, dest)
                 repo, branch = dest, dev_branch.TARGET
-                row["next_base"] = base
+                best_delta = result["delta"]
+                row["next_start"] = lineage["start_commit"]
             save(work / "round.json", row)
     save(out / "run.json", summary)
     # An interrupted API call may already have created a branch or PR.
     # Keep the score and the candidate SHA even on a timeout or interruption.
     if args.auto_pr and result["eligible"]:
-        if supervised:
+        if supervised and args.research_task:
             references = research_refs.session(repo, out.parent, args.research_task, base)
         pr = improve_publish.publish(repo, result, bundle=evidence / "candidate.bundle",
                                      agent=label, client=publisher, references=references)

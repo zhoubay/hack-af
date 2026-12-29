@@ -54,7 +54,7 @@ bin/hack-af contribute plan --level auto --budget 30m --quota-source codex \
   --reserve-percent 20 --confirm-no-overage
 ```
 
-Only after a successful trial plan, carry its task and the same options
+Only after a successful trial plan, carry the same inputs and any selected task
 into `contribute start`, omitting `--level`. For a static review, follow
 [the browser guide](browser.md) without starting a trial. A review that
 uses a model also consumes quota. Recheck with `contribute quota` and the

@@ -40,6 +40,13 @@ class PortableChecks(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn(b"Unsupported Windows command", result.stderr)
 
+    def test_launcher_exposes_commit_archive_without_starting_harbor(self):
+        for command in ("list", "fetch", "publish", "import"):
+            p = subprocess.run([sys.executable, "-IB", ROOT / "bin/hack-af.py",
+                                "experiments", command, "--help"], capture_output=True, timeout=20)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn(("hack-af experiments " + command).encode(), p.stdout)
+
 
 @unittest.skipUnless(sys.platform == "win32", "native Windows CLI")
 class WindowsTests(unittest.TestCase):

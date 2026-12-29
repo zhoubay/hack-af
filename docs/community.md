@@ -2,7 +2,23 @@
 
 [中文](#中文) · [Reading evidence and importing trials](trials.md) · [Research tasks](../records/tasks.json)
 
-## Pick a task
+## Open experiments and guided tasks
+
+Experiments are open by default. Choose a hypothesis and return a complete,
+readable predictor commit. You can rewrite the implementation without rule
+IDs or a board assignment. For an existing installation, run
+`bin/hack-af contribute plan --budget 30m` and inspect the result before
+starting. An open trial plan has `task: null` and no Issue.
+
+On the trusted host, use `bin/hack-af experiments list` to discover earlier
+commits. Pass the same `--from-commit` and `--reference-commit` options to
+`contribute plan` and `contribute start`. Multiple starts combine predictor
+changes. References stay separate. The official comparison remains against
+current `dev`. The [archive](experiment-archive.md) supports useful losses
+and unmeasured work as well as gains. Its tags can be fetched without first
+merging a PR. Archival requires separate consent after preview.
+
+## Pick a guided task
 
 For Level 1, [choose a question in the browser](browser.md) with only
 repository read access. You can complete a review directly from a pinned
@@ -27,8 +43,11 @@ Only choose online mode with permission to read this repository.
 | T002 | How do the measured effects and cost of R009 compare across runs? | [#2](../records/experiments/pr-2.json) |
 | T003 | Does an independent reading of R001 agree with its documentation? | [Source first](../submission/predict.py) |
 
-Use `suggested_review` for a browser review, `suggested_task` for a trial or
-`suggested_submission` for authorized automatic PRs unless the user specified a task.
+Use `suggested_review` for a browser review. To join a guided experiment,
+pass `--guided` to both `contribute plan` and `contribute start`. This selects
+`suggested_task` or, with authorized `--auto-pr`, `suggested_submission`.
+Instead of `--guided`, use `--task T001` to pin a specific question.
+The lower-level `improve` command takes `--research-task T001`.
 T003 is a read-only audit. The first choice is your
 active work (`mine`), then free topics (`available`), then reviewed topics with
 no issue yet (`seed`), then topics being tried by others (`active`). In offline
@@ -55,9 +74,12 @@ guide. It cannot start an experiment. Follow a named task within the budget,
 even if the card's suggested minutes are longer.
 
 For the [standard round](../SKILL.md), check capabilities without
-`--auto-pr` first. A review goes to the matching Issue. If the experiment
-can run, preflight an authorized PR and share a research comment instead
-when the result does not qualify. Planning never posts anything.
+`--auto-pr` first. A review goes to the matching Issue when authorized.
+Open experiments can share commits through the archive. Guided experiments
+can also leave an [Issue report](attempts.md) with the author's permission.
+An automatic PR requires a fresh, strictly positive mean fixed-residue
+TM-score change on all 1,000 development cases with both sides fully valid.
+Planning never posts anything.
 
 Use `--level 1` for a reading, `--level 2` for a required trial preflight, or
 `--level 3 --auto-pr` to check readiness for an authorized submission.
@@ -136,6 +158,13 @@ Review prompt changes as instructions that will reach a session.
 
 ## 中文
 
+默认开放实验，无需题号、规则编号或认领。可修改一处，也可以重写整个预测器。
+在可信主机上用 `bin/hack-af experiments list` 查找前人的提交。把同一组
+`--from-commit` 和 `--reference-commit` 参数带给 `contribute plan` 与 `contribute start`。
+前者可重复指定以组合多个候选，后者只读参考。对照始终是当前官方 `dev`。
+开放实验没有绑定 Issue。无论是否提分，都可按[提交归档说明](experiment-archive.md#中文说明)
+预览并单独授权分享完整提交。
+
 在可信克隆中执行 `bin/hack-af brief` 读取本地任务和审核过的研究记录，或由已获授权的宿主机
 执行 `bin/hack-af brief --online` 查询仓库。联网需要 `GH_TOKEN` 或
 `GITHUB_TOKEN`。凭据只留在宿主机，不能放进对话、任务容器或实验记录。
@@ -152,12 +181,14 @@ Review prompt changes as instructions that will reach a session.
 只有浏览器时可直接做[网页审查](browser.md#中文)，不需要认领或安装工具。
 网页审查按 `suggested_review` 选题，联网时优先有可用讨论的课题，方便直接评论。
 标准投稿先用 `plan --level auto` 判断实验条件，此时不加 `--auto-pr`。
-无实验条件时提交静态审查，实验未达标时分享研究摘要。规划本身不会发布内容。
-本地实验按 `suggested_task` 选题。
-明确授权投稿时按 `suggested_submission` 选题，跳过只读审查。
+无实验条件时可按授权完成静态审查。规划本身不会发布内容。
+需要引导时，在规划和启动时都加 `--guided`，按 `suggested_task` 选题。
+明确授权自动提 PR 后，`--guided --auto-pr` 按 `suggested_submission` 选题，跳过只读审查。
+指定题目用 `--task T001` 代替 `--guided`。底层 `improve` 命令使用 `--research-task T001`。
 T001 从 #8 的回退出发尝试新方案，T002 复验 #2 的效果与运行开销，T003 独立解读
 规则后核对说明。保留对照依据和不确定性。未提高分数的观察也有研究价值，
-规则投稿仍须经过可信宿主机复测和独立审核。
+有课题的会话可在授权后发布研究摘要。自动 PR 要求在可信宿主机独立复测全部 1,000 条开发样本，
+双方全部有效，候选的平均固定残基 TM-score 严格提升。合并仍需人工审核。
 
 查看 `reviewed_attempts` 中的发现、限制和下一步。独立审查先自行解读，再查详情。
 联网简报的 `pending_attempts` 只列出未经审核的记录索引。详见[研究接力指南](attempts.md#中文)。

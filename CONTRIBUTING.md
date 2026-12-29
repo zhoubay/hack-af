@@ -1,11 +1,15 @@
-# Contributing a rule or a maintenance change
+# Contributing a candidate commit or a maintenance change
 
 [First PR walkthrough](docs/first-pr.md) · [中文教程](docs/first-pr.zh-CN.md) ·
 [Security reports](SECURITY.md) · [MIT License](LICENSE.md) · [Third-party notices](NOTICE.md)
 
 You can [review one claim in a browser](docs/browser.md) with repository read
 access, without installing tools or creating a fork. The instructions below
-cover changes submitted as PRs.
+cover changes submitted as PRs. To keep code without requesting a merge, use
+[the experiment archive](docs/experiment-archive.md). A complete candidate can
+span many files or replace the algorithm. Each measurement has its own ID.
+Only share after reviewing the full commit, its Git metadata and the proposed
+record. Permission to share an Issue summary is separate.
 
 Use an authorized branch or fork. The [milestone guide](docs/milestones.md)
 explains how to freeze a reviewed version for a contest round.
@@ -21,7 +25,7 @@ Keep material with unresolved rights out of the PR.
 
 | Change | Source | Target | Check |
 | --- | --- | --- | --- |
-| Code, docs, tests, evidence and agent proposals | A topic branch in this repository or a fork | `zhoubay/hack-af:dev` | **Public paired evaluation** |
+| Code, docs, tests, evidence and agent proposals | A topic branch in this repository or a fork | `zhoubay/hack-af:dev` | **Public paired evaluation** and **Trusted promotion workflow** |
 | Release | `zhoubay/hack-af:dev` | `zhoubay/hack-af:main` | **Require dev promotion** |
 
 Only the owner, `zhoubay`, should merge PRs into either branch.
@@ -31,10 +35,10 @@ A fork's branch named `dev` cannot serve as the release source. See the
 
 ## Coordinate before writing code
 
-- Search open PRs and the rule history. Use the [proposal form](.github/ISSUE_TEMPLATE/rule.md)
-  to share the parent commit, hypothesis, affected rule IDs and a way to
-  disprove the idea. If two contributors choose the same new ID, coordinate
-  before merging and update dependencies and documentation together.
+- Search open PRs and `bin/hack-af experiments list`. The optional
+  [proposal form](.github/ISSUE_TEMPLATE/rule.md) records your starting
+  commit, other inputs, hypothesis and a way to disprove the idea.
+  No rule ID allocation or particular decomposition is required.
 - Small fixes can go directly to a PR. Reproductions and negative results
   are useful. For a public evaluation issue, use the
   [reproduction form](.github/ISSUE_TEMPLATE/evaluation.md).
@@ -79,8 +83,9 @@ Explicit formulas, interpretable aggregate statistics and search are welcome.
 Do not include neural networks, trained weights, sequence-specific answers,
 template lookup, embedded databases, opaque encodings, dynamic code execution
 or external service calls. Keep raw training material and tests outside the ZIP.
-For each rule follow the [catalog guide](rules/README.md). A static pass does
-not establish white-box eligibility. Maintainers review code and evidence.
+Document the program and data sources in `submission/RULES.md`.
+The [legacy catalog](rules/README.md) is optional. Maintainers review
+white-box eligibility, provenance and evidence after static checks.
 
 ## Review a change
 
@@ -103,14 +108,22 @@ qualify a record. A lower mean is a reason to investigate trade-offs.
 
 ## Request a larger comparison
 
-Every PR targeting `dev` gets the quick comparison. For a rule change, we
-recommend checking the extended panel before accepting a performance claim.
-Use the full development set for milestones. A quick gain can disappear on
-the next 88 or 900 examples. Each dispatch runs both versions from scratch.
+The required check for a predictor PR compares the live `dev` tip with the
+exact proposed merge on all 1,000 public cases. Both sides must be entirely
+valid and the mean fixed TM-score must strictly increase. If either side
+moves, refresh the branch and rerun. The automatic PR publisher also needs
+a fresh full host comparison. An archived measurement, a manual dispatch or
+a 12/100-case gain cannot authorize a merge.
+
+The check compares the complete `submission/` tree, including files readable
+by the program. For documentation, tests or tools outside this tree, an
+unchanged submission requires static validation and maintenance review.
+Keep evaluator and workflow changes separate from prediction changes.
+For additional advisory evidence, follow these steps.
 
 1. Open **Actions → hack-af · Compare public predictions → Run workflow**.
    Select `dev`, enter the open PR number under `pr_number`, then choose
-   `extended` or `full` under `tier`. GitHub enables [manual runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+   `quick`, `extended` or `full` under `tier`. GitHub enables [manual runs](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
    once the workflow is on the default branch.
 2. Check the base and proposed merge commits in the summary. The manual job
    checks the live `dev` branch against the dispatched commit. An older PR
@@ -130,8 +143,7 @@ the next 88 or 900 examples. Each dispatch runs both versions from scratch.
    actually requested, using its own score and configuration.
 
 Allow for 200 predictions at the extended tier and 2,000 at the full tier.
-Job budgets are 80, 150 and 350 minutes respectively for quick, extended and
-full. An unusually slow program can exceed a job budget even when individual
+The comparison job has a 350-minute limit. An unusually slow program can exceed a job budget even when individual
 predictions finish within 120 seconds. An interrupted run has no complete
 score. Retain the failure log and rerun on a suitable host.
 

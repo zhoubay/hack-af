@@ -2,6 +2,12 @@
 
 [中文](#中文) · [Task board](community.md) · [Agent instructions](../SKILL.md)
 
+This guide covers browser reviews and guided sessions. For a local trial
+with an Issue, use either `--guided` or `--task T001` on both `contribute plan`
+and `contribute start`. An open experiment has no assigned task. Use the
+[commit archive](experiment-archive.md) to share its predictor and measurement.
+Open runs cannot use the task-specific `report`, `share` or `export` commands.
+
 Authors of measured changes can separately approve a [minimal replay package](replay.md).
 An attempt alone never authorizes distributing the patch.
 
@@ -196,6 +202,10 @@ UUID. Direct citations and distinct descendant PR numbers credit prior
 work. These links make no claim that a PR merged or caused a gain.
 
 ## 中文
+
+本指南适用于网页审查和有课题的本地会话。可在 `contribute plan` 和 `contribute start`
+中都加 `--guided`，或都用 `--task T001` 指定课题。默认开放实验不绑定 Issue，
+使用[提交归档](experiment-archive.md#中文说明)分享代码和测量，不适用下方的 `report`、`share` 和 `export`。
 
 ### Level 1 网页审查
 

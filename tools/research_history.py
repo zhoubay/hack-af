@@ -126,7 +126,8 @@ def build(repo, base):
         versions.append({
             "commit": row["commit"], "parent": versions[-1]["commit"] if versions else None,
             "date": row["date"][:10], "prs": row["prs"], "rules": row["rules"],
-            "submission_sha256": key[0], "catalog": keys[key],
+            "submission_sha256": key[0], "submission_changed": row["submission_changed"],
+            "catalog": keys[key], "catalog_status": row["catalog_status"],
             "evaluations": [{k: item[k] for k in ("panel", "total_cases", "score", "valid_rate",
                                                   "receipt_sha256")} for item in row["evaluations"]],
         })

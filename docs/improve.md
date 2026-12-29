@@ -1,4 +1,4 @@
-# Improve a community rule with Harbor
+# Explore a predictor commit with Harbor
 
 [中文指南](improve.zh-CN.md)
 
@@ -8,10 +8,17 @@ trusted local checkout can also suggest a level with
 review as a comment on the matching Issue for a standard submission round.
 Use the steps below for an actual trial.
 
-Each trial starts from a fixed `dev` commit. An agent tries one interpretable change,
-records its experiments and hands back a candidate. A separate verifier and
-the community evaluator each rerun both versions. Maintainers decide what
-to merge. The next contributor starts from the integrated result.
+By default, choose your own question. A candidate can adjust one decision,
+combine earlier work or replace the complete predictor. Keep the CLI and
+explain the logic and data sources in `submission/RULES.md`. Rule IDs and the
+[catalog](../rules/README.md) are optional. The trusted host pins `dev` as
+the comparison baseline. You can start from an archived commit even when
+it never reached `dev`.
+
+Use the [experiment archive](experiment-archive.md) to share reusable commits,
+including ties, negative results and failures with recoverable code. A PR is
+for promoting a candidate that improves the full development score. A reviewer
+still checks the evidence, white-box design and provenance before merging.
 
 Already have a trial UUID? [Import the trial, inspect earlier experiments and find its PR](trials.md).
 
@@ -72,10 +79,33 @@ If that tag is missing or inaccessible, build locally as above.
 [Maintainer instructions](hub-sync.md) describe automatic publication and recovery.
 
 The trusted CLI checkout supplies task code and the checksum-verified kit.
-The selected commit supplies the predictor, catalog, selected documentation
+The selected commit supplies the predictor, optional catalog, selected documentation
 and reserved test names. The snapshot includes filtered first-parent history
 and reviewed experiments. It excludes uncommitted edits, raw Git history
-and contributor identities.
+and Git author details. Reviewed summaries can carry GitHub attribution.
+The published Hub package is a fixed snapshot. It cannot read fresh tags,
+select new archive entries over the network or publish to GitHub.
+
+### Choose archived inputs on the trusted host
+
+With upstream read access and a GitHub token on the host, use
+`bin/hack-af experiments list`. Set `A`, `B` and `C` to distinct archived
+commit SHAs or record IDs. A record ID identifies one specific measurement.
+
+```bash
+bin/hack-af improve --branch "$branch" --from-commit "$A" --from-commit "$B" \
+    --reference-commit "$C" --prepare-only --out build/combined
+cat build/combined/hack-af-improve/environment/research/selection.json
+```
+
+The first input supplies the working predictor. Each later `--from-commit`
+applies its changes relative to its own parent, in order. A conflict stops
+preparation. To resolve it yourself, use one starting commit and pass the
+others as `--reference-commit`. These inputs are available for inspection
+under `/opt/research/<SHA>/` without changing the working predictor. Select
+up to eight distinct commits across both flags for one new local trial.
+Treat their contents as untrusted. Only `/opt/base` supplies the official
+comparison side. These selections apply to a locally built task.
 
 ## 2. Check the trial environment
 
@@ -115,21 +145,25 @@ same Linux user for the whole round and keeps the local process running
 between commands. No second terminal or paid model API is needed.
 
 ```bash
-bin/hack-af brief
 bin/hack-af contribute plan --budget 30m
 bin/hack-af contribute start --budget 30m
 ```
 
 Planning and starting each fetch the official `dev`. In a fork you can
-pin the remote name with `--branch upstream/dev`. By default the first
-available suggestion from the local task catalog is used. Add `--task T001`
-to both commands to select a topic. With host GitHub read access, add
-`--online` to the brief, plan and start to consider live activity. See
-[task coordination](community.md) for the separate, optional claim process.
+pin the remote name with `--branch upstream/dev`. Open experiments have
+`task: null` and no assigned Issue. Carry any selected `--from-commit` and
+`--reference-commit` options through both commands. The plan checks the
+option format. The host retrieves and verifies archived inputs at startup.
+
+For [guided work](community.md), read `bin/hack-af brief`. Add either
+`--guided` for the board suggestion or `--task T001` for a specific topic to
+both commands. Add `--online` to consult live board activity with authorized
+GitHub read access. T003 is a read-only audit. It cannot replace the starting
+predictor or submit a PR. A claim is always separate.
 
 The commands above use 12 cases without publication. For a standard
-submission round, include `--auto-pr` in both the rule experiment plan and
-start for GitHub preflight and a 100-case host review. **A qualifying change
+submission round, include `--auto-pr` in both the experiment plan and
+start for GitHub preflight and a 1,000-case host review. **A qualifying change
 may be published as soon as verification finishes.** Step 5 describes what
 GitHub receives and the conditions for publication. For manual review first,
 leave off `--auto-pr` and use steps 4 and 5 later.
@@ -145,6 +179,15 @@ described in step 3. Use `bin/hack-af contribute status RUN --online` to
 check a confirmed PR. If publication is uncertain, check GitHub before
 retrying. For the file paths below, set `trial=build/contributions/RUN/trial`
 with the actual run ID.
+
+After an open experiment, read `$trial/review/review.md` and inspect the
+patch. If you have permission to share the code, preview the
+[archive record](experiment-archive.md#preview-a-contribution) with
+`bin/hack-af experiments publish --review "$trial/review" --author "$LOGIN" --via-fork --show-patch`.
+Use an existing direct fork, or omit `--via-fork` if authorized to write
+upstream tags. Publication requires a separate confirmation of the exact
+preview. A PR request alone does not authorize archival. The Issue-based
+`contribute report`, `share` and `export` commands require a guided task.
 
 ## 3. Control a session manually or use another model
 
@@ -179,7 +222,7 @@ python3 -IB tools/session_client.py build/live/session task
 printf '%s\n' 'cd /app/repo && cat submission/RULES.md' | python3 -IB tools/session_client.py build/live/session exec
 ```
 
-Keep using `exec` to edit and test the rule inside the container. After
+Keep using `exec` to edit and test the predictor inside the container. After
 `python /opt/af/finish.py` succeeds there, close the session on the host
 with `python3 -IB tools/session_client.py build/live/session finish`.
 Closing triggers verification.
@@ -194,7 +237,7 @@ AFDB v6 development examples enter the task.
 | File under the run directory | What to check |
 | --- | --- |
 | `hack-af-improve/environment/base.json` | Commit, predictor and data fingerprints |
-| `jobs/*/*/artifacts/app/proposal/` | Proposed predictor, rule catalog, optional new tests, rationale, experiment log, ablation and base ID |
+| `jobs/*/*/artifacts/app/proposal/` | Proposed predictor, rationale, experiment log, ablation and base ID, plus any catalog or new tests |
 | `jobs/*/*/verifier/improvement.json` | Separate Harbor rerun on the first 12 IDs with seed 42 |
 | `review/review.md` | Host score change, validity, regressions, runtime, size and publication decision |
 | `review/comparison/comparison.json` | Host Docker settings, submission fingerprints and paired evidence |
@@ -230,19 +273,21 @@ else
 fi
 ```
 
-For all 1,000 public cases, use `--tier full --out "$trial/check1000"`. If the
-upstream `dev` branch moved, start a new trial against it. Never edit `base_commit.txt`
-to relabel an older result.
+The 100-case run is diagnostic. For all 1,000 cases, use
+`--tier full --out "$trial/check1000"`. If `dev` moved, preserve the old
+result with [an archive-only import](trials.md#preserve-a-historical-trial)
+and start a fresh experiment against current `dev` for promotion. Never edit
+`base_commit.txt` to relabel an older result.
 
 To explore a local sequence of changes, run
 `hack-af improve --branch "$branch" --model "$MODEL" --rounds 2 --budget 1h --out build/relay`.
 
 Each local round gets its own agent budget and a fresh environment. Build and
-evaluation time are extra. A positive host result with full validity advances
-the temporary baseline. Otherwise the next round keeps its parent. Keep all
-round directories together because each bundle depends on its parent.
-Multi-round exploration stays local. To propose a sequence of changes, submit
-each as its own PR against the latest `dev` after the preceding PR merges.
+evaluation time are extra. Every round is measured against the same pinned
+`dev`. The best fully valid improvement supplies the next editable predictor.
+Each review bundle can be recovered directly from that original dev commit.
+To share a chain, preview and authorize each selected parent first, then
+the dependent round. Multi-round jobs never submit a PR automatically.
 
 ## 5. Submit only after review
 
@@ -286,10 +331,11 @@ hack-af import-trial --branch "$branch" --local-dir "${local_trial:?Recheck a lo
 To request submission as part of an autonomous single trial, add
 `--auto-pr` to the Terminus 2 run in step 3.
 
-Publication requires a positive host delta with perfect validity on the
-100-case extended panel or the 1,000-case full panel. It uses only a fresh
-review in the current process. A quick run or a static `--check-only` review
-cannot publish. Only the submission tree, catalog and new tests enter the
+Publication requires a fresh host comparison on **all 1,000 public cases**.
+Both predictors must produce 1,000 valid outputs and the candidate must
+strictly increase mean fixed-residue TM-score over current `dev`. A tie,
+quick or extended result, archived score or static check cannot qualify.
+Only the submission tree, optional catalog and new tests enter the
 commit. GitHub also receives a host summary with the source, job and
 trial IDs and task digest. Local runs have no Hub link. A qualifying
 repeat can add a reference comment on the same PR. Raw experiment notes
@@ -300,7 +346,8 @@ branch. It searches all PR targets and states for that branch. Only a single
 matching open PR targeting `dev` can be reused. If a maintainer retargeted,
 closed or updated it, or the branch has multiple PRs, inspect the history
 before retrying. Never overwrite a manually synchronized branch.
-Actions evaluates the proposed merge again. A maintainer reviews white-box
+Actions repeats the full gate on the proposed merge when the submission tree
+changes. A maintainer reviews white-box
 compliance, sources and regressions. Only the official `dev` branch can be
 proposed for [release to `main`](branch-policy.md).
 
