@@ -142,6 +142,12 @@ def rank(old, options, buried):
         d = distances(x,ca)
         d[:,0,-1] = 100
         score += 0.45*np.maximum(0,23.-d).sum(axis=(1,2))
+        # Favor contact with the prefix beyond the local turn. Reward each
+        # new CA once, with a plateau to avoid pulling it into a clash.
+        gap = m + np.arange(w)[:,None] - np.arange(m)
+        nearest2 = np.min(d, axis=2, where=gap >= 6, initial=100.)
+        contact = 100. - np.maximum(36., nearest2)
+        score -= 0.012*(contact * buried).sum(axis=1)
     d = distances(x,x)
     mask = np.tril(np.ones((w,w),dtype=bool),-2)
     score += 0.45*np.maximum(0,23.-d[:,mask]).sum(axis=1)

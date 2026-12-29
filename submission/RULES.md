@@ -86,6 +86,26 @@ After nine failures use a single ideal helix to ensure a continuous chain.
 The search sizes are hand-set runtime limits. Energy scales and torsion mixtures
 are hand-chosen qualitative preferences, with no fitted weights.
 
+### Packing against the prefix
+
+Two placements at similar radii from the prefix centroid can face an empty
+region and an occupied surface. To favor the latter, rank() also rewards
+each new CA for its nearest contact with a prefix CA at least six positions
+earlier in the sequence. This gap excludes the immediate junction and short
+turns. For squared distance d2 in angstroms squared, subtract
+`0.012 * burial_weight * (100 - clip(d2, 36, 100))` from the score.
+An empty set of eligible partners earns zero. The slope and weights match
+the compactness term. Only the nearest partner contributes, so a dense
+cluster cannot multiply the bonus for one new CA.
+
+The hand-chosen 6 to 10 angstrom band starts above the existing repulsion
+threshold and ends at about twice that threshold. Shorter distances earn
+no extra reward. The existing clash checks still apply. This preference
+could trap a growing chain against an unrelated surface or disfavor an
+extended region. Removing just the bonus restores the previous ranking.
+OpenAI Codex proposed and implemented this change and wrote the synthetic
+ranking tests. It uses no new data or fitted parameters.
+
 ## Limitations
 
 Local composition and ideal geometry cannot recover unique long-range contacts.
