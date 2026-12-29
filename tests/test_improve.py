@@ -180,7 +180,10 @@ class FlowTests(unittest.TestCase):
         for index, row in enumerate(report["rounds"][1:], start=2):
             self.assertEqual(row["start_commit"], candidate)
             folder = self.out / f"round-{index:02d}" / "review"
-            self.git("fetch", "--no-tags", str(folder / "candidate.bundle"), "refs/heads/proposal")
+            # Background maintenance may still write .git/ after the final
+            # fetch, racing TemporaryDirectory cleanup on fast CI runners.
+            self.git("fetch", "--no-auto-gc", "--no-tags", str(folder / "candidate.bundle"),
+                     "refs/heads/proposal")
             self.assertEqual(self.git("rev-parse", "FETCH_HEAD^"), self.base)
             self.assertIn("Fixture 1", self.git("show", "FETCH_HEAD:submission/RULES.md"))
         self.assertEqual(self.git("rev-parse", "dev"), self.base)
