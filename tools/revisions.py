@@ -1,4 +1,4 @@
-"""Materialize exactly the submission and catalog stored in a Git commit."""
+"""Materialize exactly the submission and optional catalog stored in a Git commit."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -27,8 +27,24 @@ def parents(repo: Path, oid: str) -> list[str]:
     return [line[7:].decode("ascii") for line in header.splitlines() if line.startswith(b"parent ")]
 
 
+def catalog(repo: Path, oid: str, root: Path) -> dict:
+    """Only an unchanged first-parent catalog may have stale source references."""
+    from tools import rules
+    index = rules.validate(root, allow_stale=True)
+    if not index and rules.catalog_digest(root) is not None:
+        line = parents(repo, oid)
+        path = "rules/catalog.json"
+        if not line or (_git(repo, "ls-tree", "-z", oid, "--", path)
+                        != _git(repo, "ls-tree", "-z", line[0], "--", path)):
+            raise ValueError("New or changed catalog contains stale annotations")
+    return index
+
+
 def snapshot(repo: Path, oid: str, target: Path) -> None:
     """No checkout, archive expansion, symlinks, filters or candidate scripts."""
+    directory = _git(repo, "ls-tree", "-z", oid, "--", "rules")
+    if directory and not directory.startswith(b"040000 tree "):
+        raise ValueError("Expected a regular rules directory")
     tree = _git(repo, "ls-tree", "-r", "-l", "-z", oid, "--", "submission", "rules/catalog.json")
     entries = tree.rstrip(b"\0").split(b"\0")
     if not tree or len(entries) > 257:

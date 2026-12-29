@@ -13,6 +13,44 @@ from tools import doctor
 
 
 class DoctorTests(unittest.TestCase):
+    def test_automatic_routing_probes_are_short_read_only_and_stop_at_first_gap(self):
+        healthy = {"git": "false", "sha256sum": "GNU", "compose": "v2.39.0",
+                   "info": "linux", "image": "linux/amd64\nlinux/amd64"}
+        for key, bad in (("git", "true"), ("git", None), ("sha256sum", None), ("compose", "v1.0"),
+                         ("info", "windows"), ("image", "linux/arm64"), ("harbor", None), (None, None)):
+            data = {**healthy, key: bad}
+            calls = []
+
+            def respond(*command, timeout):
+                self.assertLessEqual(timeout, 3)
+                calls.append(command[1] if command[0] == "docker" else command[0])
+                return data[calls[-1]]
+
+            with self.subTest(key=key, bad=bad), patch.object(doctor.sys, "platform", "linux"), \
+                    patch.object(doctor.sys, "version_info", (3, 12)), patch.object(doctor.os, "uname") as uname, \
+                    patch.object(doctor, "sqlite_available", return_value=True), \
+                    patch.object(doctor.shutil, "which", return_value=None if key == "harbor" else "/bin/harbor"), \
+                    patch.object(doctor, "probe", side_effect=respond):
+                uname.return_value.machine = "x86_64"
+                reason = doctor.trial_gap()
+                self.assertEqual(reason is None, key is None)
+                if key == "harbor":
+                    self.assertIn("Harbor", reason)
+                    self.assertNotIn("harbor", calls)
+                elif key is not None:
+                    self.assertEqual(calls[-1], key)
+                else:
+                    self.assertCountEqual(calls, healthy)
+
+    def test_unsupported_host_is_detected_before_cli_probes(self):
+        with patch.object(doctor, "probe", side_effect=AssertionError):
+            with patch.object(doctor.sys, "platform", "darwin"):
+                self.assertIn("Linux", doctor.trial_gap())
+            with patch.object(doctor.sys, "platform", "linux"), patch.object(doctor.os, "uname") as uname, \
+                    patch.object(doctor.sys, "version_info", (3, 11)):
+                uname.return_value.machine = "x86_64"
+                self.assertIn("Python", doctor.trial_gap())
+
     def check(self, main="origin/dev", trial=False, **overrides):
         calls = []
         data = {"git": "1" * 40, "sha256sum": "", "make": "GNU Make", "tar": "tar",

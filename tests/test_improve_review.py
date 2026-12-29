@@ -142,11 +142,17 @@ class ReviewTests(unittest.TestCase):
             host.review(self.repo, self.base, self.proposal, self.out, check_only=True)
 
     def test_reject_invalid_static_audit_with_no_partial_evidence(self):
-        for source in ("import socket\nX = 2\n", "Y = 42\n"):
+        for source in ("import socket\nX = 2\n", "Y = 42\nimport socket\n"):
             (self.proposal / "submission/predict.py").write_text(source)
             with self.assertRaisesRegex(ValueError, "Trusted comparison"):
                 host.review(self.repo, self.base, self.proposal, self.out, check_only=True)
             self.assertFalse(self.out.exists())
+
+    def test_rewrite_can_retire_an_inherited_symbol_without_updating_old_ids(self):
+        (self.proposal / "submission/predict.py").write_text("Y = 42\n")
+        result = host.review(self.repo, self.base, self.proposal, self.out, check_only=True)
+        self.assertEqual(result["status"], "checked")
+        self.assertFalse(any(result["rules"].values()))
 
     def test_never_overwrite_existing_tests(self):
         (self.proposal / "tests/test_existing.py").write_text("pass\n")
@@ -170,7 +176,7 @@ class ReviewTests(unittest.TestCase):
             result = host.review(self.repo, self.base, self.proposal, self.out, tier="extended",
                                  runner_image="my-runner", scorer_image="my-scorer")
         self.assertEqual(compare.call_args.args[-4:], ("extended", False, "my-runner", "my-scorer"))
-        self.assertTrue(result["eligible"])
+        self.assertFalse(result["eligible"])  # 100 cases are feedback only.
         self.assertEqual(result["reward"], .1)
         self.assertEqual(result["candidate_median_runtime_sec"], .25)
         self.assertEqual(result["whitebox_review"], "pending")
@@ -197,7 +203,7 @@ class ScoreTests(unittest.TestCase):
                 self.assertEqual(result["status"], outcome)
                 self.assertEqual(result["delta"], score - .1)
                 self.assertEqual(result["reward"], .1 if outcome == "improved" else 0)
-                self.assertEqual(host.eligible(result), outcome == "improved" and n >= 100)
+                self.assertEqual(host.eligible(result), outcome == "improved" and n == 1000)
                 for key, bad in (("tier", "custom"), ("total_cases", 1), ("reward", 1.0),
                                  ("delta", .99), ("base_valid_rate", .9), ("base_commit", "main")):
                     self.assertFalse(host.eligible(dict(result, **{key: bad})))

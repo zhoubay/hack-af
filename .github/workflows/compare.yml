@@ -11,11 +11,12 @@ on:
         required: true
         type: string
       tier:
-        description: Public development panel
+        description: Advisory public development panel
         required: true
         type: choice
         default: extended
         options:
+          - quick
           - extended
           - full
 
@@ -24,20 +25,27 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: hack-af-public-pr-${{ github.event.pull_request.number || inputs.pr_number }}-${{ inputs.tier || 'quick' }}
+  group: hack-af-public-pr-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr_number }}-${{ inputs.tier || 'full' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  merge_tests:
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/merge-tests.yml
+
   compare:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')
+    needs: merge_tests
+    # A skipped required check can allow merging. Report a failed prerequisite
+    # explicitly, while keeping advisory manual runs independent of PR tests.
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')) }}
     # Manual runs on any ref must not satisfy the required PR check.
     name: ${{ github.event_name == 'pull_request' && 'Public paired evaluation' || format('Manual paired evaluation ({0})', inputs.tier) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 80 || inputs.tier == 'extended' && 150 || 350 }}
+    timeout-minutes: 350
     env:
       BASE: ${{ github.event.pull_request.base.sha || github.sha }}
       PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
-      TIER: ${{ github.event_name == 'pull_request' && 'quick' || inputs.tier }}
+      TIER: ${{ github.event_name == 'pull_request' && 'full' || inputs.tier }}
     steps:
       - name: Check out the trusted evaluator at the base commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -45,6 +53,12 @@ jobs:
           ref: ${{ env.BASE }}
           path: trusted
           persist-credentials: false
+      - name: Require the proposed merge to pass isolated tests
+        if: github.event_name == 'pull_request' && needs.merge_tests.result != 'success'
+        working-directory: trusted
+        run: |
+          echo "::error::Isolated merge tests did not pass. Check the merge_tests job."
+          exit 1
       - name: Resolve the requested PR using the dispatched dev revision
         if: github.event_name == 'workflow_dispatch'
         id: manual
@@ -59,33 +73,75 @@ jobs:
           path: proposed
           fetch-depth: 0
           persist-credentials: false
-      - name: Check the merge and the public scoring kit
+      - name: Pin the exact merge and identify changes to the submitted tree
         working-directory: trusted
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || steps.manual.outputs.head }}
           MERGE_SHA: ${{ github.event_name == 'pull_request' && github.sha || steps.manual.outputs.merge }}
         run: |
+          set -euo pipefail
           test "$(git rev-parse HEAD)" = "$BASE"
           test "$(git -C ../proposed rev-parse HEAD)" = "$MERGE_SHA"
-          make kit test
+          old=$(git -C ../proposed rev-parse --verify "$BASE:submission")
+          new=$(git -C ../proposed rev-parse --verify "$MERGE_SHA:submission")
+          test "$(git -C ../proposed cat-file -t "$old")" = tree
+          test "$(git -C ../proposed cat-file -t "$new")" = tree
+          # Include all program-readable files, even submission/RULES.md.
+          mode=manual
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            mode=promotion
+            if [[ "$old" == "$new" ]]; then
+              mode=maintenance
+              echo "Unchanged submission tree $old. Skip the paired prediction run."
+            fi
+          fi
+          printf 'HEAD_SHA=%s\nMERGE_SHA=%s\nMODE=%s\n' "$HEAD_SHA" "$MERGE_SHA" "$mode" >> "$GITHUB_ENV"
+      - name: Verify live dev and PR before evaluating
+        working-directory: trusted
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: &verify_live |
+          set -euo pipefail
+          [[ "$PR_NUMBER" =~ ^[1-9][0-9]{0,9}$ ]]
+          expected="$GITHUB_REPOSITORY $PR_NUMBER $HEAD_SHA $MERGE_SHA"
+          for wait in 0 2 4 8; do
+            sleep "$wait"
+            actual=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '
+              select(.state == "open" and .base.ref == "dev" and .mergeable == true)
+              | [.base.repo.full_name, (.number | tostring), .head.sha, .merge_commit_sha] | join(" ")')
+            [[ "$actual" != "" ]] && break
+          done
+          test "$actual" = "$expected" || { echo "::error::PR changed or no current test merge."; exit 1; }
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq '
+            select(.ref == "refs/heads/dev" and .object.type == "commit") | .object.sha')
+          test "$tip" = "$BASE" || { echo "::error::dev moved. Refresh the PR and rerun."; exit 1; }
+      - name: Check the merge and the public scoring kit
+        working-directory: trusted
+        run: |
+          make kit
+          # A maintenance PR may be repairing a failing test on dev. Never
+          # execute proposed tests in the trusted comparison job.
+          if [[ "$MODE" != maintenance ]]; then make test; fi
           python3 -IB tools/compare.py --repo ../proposed --check-only \
             --base "$BASE" --candidate "$MERGE_SHA" --require-head "$HEAD_SHA" --out build/review
-          printf 'HEAD_SHA=%s\nMERGE_SHA=%s\n' "$HEAD_SHA" "$MERGE_SHA" >> "$GITHUB_ENV"
       - name: Verify integrated rule history and unchanged earlier records
         working-directory: trusted
         run: |
           python3 -IB tools/history.py --repo ../proposed build \
             --tip "$MERGE_SHA" --out build/proposed-history
-      - name: Build only the base runner and scorer
+      - name: Enforce full promotion or report a manual comparison
         working-directory: trusted
-        run: make images
-      - name: Compare both revisions on the same ${{ env.TIER }} panel
-        working-directory: trusted
-        env:
-          LIMIT: ${{ github.event_name == 'pull_request' && 12 || steps.manual.outputs.limit }}
         run: |
+          set -euo pipefail
+          case "$GITHUB_EVENT_NAME/$MODE" in
+            pull_request/maintenance) mv build/review build/pr; exit 0 ;;
+            pull_request/promotion) flags=(--promotion --tier full) ;;
+            workflow_dispatch/manual) flags=(--tier "$TIER") ;;
+            *) exit 1 ;;
+          esac
+          make images
           python3 -IB tools/compare.py --repo ../proposed --base "$BASE" \
-            --candidate "$MERGE_SHA" --require-head "$HEAD_SHA" --limit "$LIMIT" --out build/pr
+            --candidate "$MERGE_SHA" --require-head "$HEAD_SHA" "${flags[@]}" --out build/pr
       - name: Display the paired results
         if: ${{ !cancelled() && hashFiles('trusted/build/pr/comparison.md') != '' }}
         run: cat trusted/build/pr/comparison.md >> "$GITHUB_STEP_SUMMARY"
@@ -93,9 +149,14 @@ jobs:
         if: ${{ !cancelled() && hashFiles('trusted/build/pr/comparison.json') != '' }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: hack-af-public-pr-${{ env.PR_NUMBER }}-${{ env.TIER }}-${{ env.MERGE_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: hack-af-public-pr-${{ env.PR_NUMBER }}-${{ env.MODE }}-${{ env.TIER }}-${{ env.MERGE_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             trusted/build/pr/comparison.json
             trusted/build/pr/comparison.md
           retention-days: 30
           if-no-files-found: error
+      - name: Confirm the same live base, head and test merge before success
+        working-directory: trusted
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: *verify_live

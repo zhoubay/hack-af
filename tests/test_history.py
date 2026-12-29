@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from tools import evidence, history, revisions
+from tools import evidence, history, record_board, revisions
 
 
 class PanelTests(unittest.TestCase):
@@ -102,6 +102,31 @@ class HistoryTests(unittest.TestCase):
         data, side = self.comparison(oid, score, **extra)
         self.file.write_text(json.dumps(data))
         return history.record(self.repo, self.file, oid, side)
+
+    def test_commit_evidence_survives_stale_then_absent_catalog(self):
+        self.source.write_text("from other import solve\n")
+        self.source.with_name("other.py").write_text("def solve(): return 1\n")
+        first = self.save("Rewrite whole predictor")
+        self.attach(first, .25)
+        original = self.catalog.read_bytes()
+        self.catalog.unlink()
+        second = self.save("Omit annotations")
+        self.attach(second, .375)
+        self.save("Record commit results")
+        data = history.build(self.repo)
+        a, b = data["versions"][1:3]
+        self.assertEqual((a["catalog_status"], b["catalog_status"]), ("stale", "absent"))
+        self.assertEqual(a["catalog_sha256"], hashlib.sha256(original).hexdigest())
+        self.assertIsNone(b["catalog_sha256"])
+        self.assertEqual((a["submission_changed"], b["submission_changed"]), (True, False))
+        self.assertFalse(any(a["rules"].values()))
+        self.assertEqual((a["score"], b["score"]), (.25, .375))
+        self.assertIn("stale", history.markdown(data))
+        self.catalog.parent.mkdir(exist_ok=True)
+        self.catalog.write_bytes(original)
+        self.save("Reintroduce invalid catalog")
+        with self.assertRaisesRegex(ValueError, "stale annotations"):
+            history.build(self.repo)
 
     def test_records_credits_backslides_and_separate_panels(self):
         oid = self.initial
@@ -200,6 +225,35 @@ class HistoryTests(unittest.TestCase):
         self.save("Attempt duplicate receipt for the same panel")
         with self.assertRaisesRegex(ValueError, "revision and tier"):
             history.build(self.repo)
+
+    def test_portable_full_record_matches_audited_history_after_backfill(self):
+        first = self.initial
+        self.source.write_text("X = 2\n")
+        second = self.save("Reviewed change (#2)")
+        self.attach(second, .375, size=1000)
+        self.attach(second, .75, size=12)
+        self.save("Record newer revision first")
+        data = history.build(self.repo)
+        config = data["panels"][data["versions"][1]["evaluations"][1]["panel"]]["settings"]
+        with patch.object(record_board, "settings", return_value=config):
+            before = record_board.summary(self.repo, "HEAD")
+            self.assertEqual(before["baseline"]["commit"], second)
+            path, _ = self.attach(first, .25, size=1000)
+            self.assertEqual(record_board.summary(self.repo, "HEAD"), before)
+            self.save("Backfill original baseline")
+            after = record_board.summary(self.repo, "HEAD")
+            full = record_board.build(history.build(self.repo))
+            self.assertEqual(after["baseline"]["commit"], first)
+            self.assertEqual(after["best"]["commit"], second)
+            self.assertEqual(after["record_count"], 1)
+            self.assertEqual(after["current"]["same_source_commit"], second)
+            for row in full.pop("records"):
+                row.pop("version_index")
+            self.assertEqual(after, full)
+            path.unlink()
+            self.save("Drop reviewed full evidence")
+            with self.assertRaisesRegex(ValueError, "cannot be replaced"):
+                record_board.summary(self.repo, "HEAD")
 
     def test_reject_mislabeled_receipt(self):
         path, _ = self.attach(self.initial, .5)

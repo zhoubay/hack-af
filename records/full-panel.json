@@ -1,0 +1,10 @@
+{
+  "split": "development",
+  "dataset_version": "afdb-v6-af2-dev-v1",
+  "index_sha256": "422c7535b5dda03a312faab751d179df859d1d6778cfcd562f7a7f6f62ebdb6d",
+  "evaluator_version": "0.1.0",
+  "runner_image": "sha256:fef044bcba20edc95a10ccf2b96664a25141b6a1ae99c210c4b29e86bad72469",
+  "scorer_image": "sha256:09445c21b5a2b9da8931ab911f105a320ed7381e8ff4c089337fafc2022214e3",
+  "seed": 42,
+  "timeout_sec": 120
+}

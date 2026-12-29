@@ -1,19 +1,73 @@
 # Development records and leaderboards
 
+The [public leaderboard](https://zhoubay.github.io/hack-af/) shows the full,
+extended and quick panels. Each push to `dev` runs the
+[history workflow](https://github.com/zhoubay/hack-af/actions/workflows/history.yml).
+It verifies the committed measurements and publishes a standalone page from
+`leaderboard.json`. The seven detailed reports stay in the Actions artifact.
+The record card and each row link contributors to their GitHub profiles and
+PR numbers to the corresponding pull requests. A PR link requires repository
+access. These credits identify the evaluated revision. They do not imply
+that a particular change improved the score. A new push refreshes the
+snapshot without running new predictions or registering scores.
+
+Pages resolves public GitHub accounts for authors and co-authors of the
+commits introduced by a merge, excluding the merge itself. For a direct
+commit it uses that commit's authors. Each account appears once per revision.
+The public profile name falls back to the login. Unmatched Git names, email
+addresses and commit messages stay off the page. If a lookup fails, existing
+credits and PR links remain available. A dash means no public credit or PR.
+
+For a correction or a historical import, use [leaderboard-profiles.json](leaderboard-profiles.json).
+Key the complete list of public names and logins by the full integrated
+revision ID. Verify the accounts against the original work before merging.
+A null login gives a plain label such as the original bootstrap credit.
+These entries replace automatic lookup only for the specified revision.
+
+To preview locally with the checked-in credits, run `make history` and then
+`python3 -IB tools/leaderboard_page.py build/history/leaderboard.json > build/index.html`.
+For automatic lookups, add `--github` before the redirection in a trusted
+checkout with a read-only `GH_TOKEN`. The page itself makes no API calls.
+To republish, run the history workflow on the current protected `dev` branch.
+Keep GitHub Pages set to GitHub Actions with the `github-pages` environment
+restricted to `dev`.
+
+The initial reference panel uses [pinned settings](full-panel.json) for all 1,000 cases,
+ID `dev1000-c11379833b6d`. Its [baseline receipt](evidence/d85b1065d9dfb53b1c4c43c8c7380ede51db0224.1000.json)
+comes from the **base** side of [Actions run 52442875702](https://github.com/zhoubay/hack-af/actions/runs/52442875702).
+The score is 0.1908349. This registers only the integrated base. Candidate
+measurements are available for research even before a promotion decision.
+
+`leaderboard.json.record_board` distinguishes the tip, a prior matching source,
+the baseline, the best score and later records. `delta_vs_parent` compares two
+registered scores when both exist. Only `paired_parent` confirms a shared
+report. `delta_vs_prior_best` is relative to the earlier record on this panel.
+The CLI reads a fetched local dev ref. Rebuild the Linux history for a full audit.
+If the exact runner or scorer images cannot be reused, keep the old series,
+register a fresh baseline on a new configuration and change the settings and
+their reviewed fingerprint in `tools/record_board.py` together. Never pool series.
+
 A contribution is an integrated Git revision. A performance record is a reviewed
 measurement that improves on every earlier eligible score in its own panel.
 Documentation, tests and maintenance stay visible even without measurements.
+
+[Research attempts](../docs/attempts.md) have their own review and citation
+history. Use `bin/hack-af history --task T001` to trace credit for negative
+results, replications and follow-up work. Browser reviews have their own
+`static_reviews` count and can be cited by experiments. These reports never change ranks.
 
 ## Build the reports
 
 In a full Linux clone, check out the latest `dev` and run `make history`.
 This verifies the public kit, reads committed Git objects from `HEAD` and
-writes five files in `build/history/`. The development timeline follows
+writes seven files in `build/history/`. The development timeline follows
 `dev` through its first parents. A release merge on `main` has a different
 first-parent history.
 
 | File | Use |
 | --- | --- |
+| `contributors.html` | Search [research profiles](../docs/credits.md) and follow a finding to earlier sources or later PRs. |
+| `contributors.json` | Reuse the reviewed role decisions, citation reasons and distinct counts across tasks. |
 | `leaderboard.md` | Read standings by tier and configuration. Follow a revision link to its contribution in the timeline. |
 | `leaderboard.json` | Reuse ranks, validity counts, full revision IDs, receipt digests and exact panel settings. |
 | `history.html` | Open offline. Search for a contributor, PR, rule ID or commit, and switch between performance panels. |
@@ -59,9 +113,12 @@ a squash subject ending in `(#42)`, or a trailer such as `PR: #42, #43`.
 Display names are taken from Git metadata. Email fields are omitted.
 Write public-safe commit subjects and names.
 
-Rule changes are relative to the previous integrated snapshot. A rule can
-change because its catalog entry or a registered code symbol changed. This
-does not detect every possible behavior change. Review the complete patch.
+Use `submission_changed` to identify edits to any file inside the packaged
+submission. Review the complete patch. The optional `catalog_status` is
+`indexed`, `stale` for inherited annotations that no longer match, or `absent`
+when no catalog was supplied. The SHA-256 field is `null` only for absence.
+Rule changes compare entries and registered symbols across indexed revisions.
+Missing or outdated annotations give an empty rule diff.
 
 ## Choose a development tier
 
@@ -71,8 +128,8 @@ overlap. Check the results on the additional cases when reviewing a gain.
 | Tier | Public cases | When to use it | Receipt in `records/evidence/` |
 | --- | ---: | --- | --- |
 | `quick` | 12 | Get early feedback on a PR | `<revision>.json` |
-| `extended` | 100 | Check whether a change holds on the next 88 cases before merging | `<revision>.100.json` |
-| `full` | 1,000 | Review a milestone on the entire development set | `<revision>.1000.json` |
+| `extended` | 100 | Check whether a change holds on the next 88 cases | `<revision>.100.json` |
+| `full` | 1,000 | Verify a predictor change against the current development baseline before promotion | `<revision>.1000.json` |
 
 One commit can have all three receipts. Each report contributes only its
 complete panel. For example, a full report can show the first 12 cases in
@@ -80,6 +137,49 @@ its summary, but only a separate quick comparison can produce a quick receipt.
 The timeline shows the contribution once, with a separate chart for each
 panel. In `history.json`, read `versions[].evaluations` for all measurements.
 Legacy score fields on each version mirror the smallest available panel.
+
+## Register a Full promotion
+
+The headline shows the latest registered predictor promotion in the first-parent
+history of `dev`. Each row compares the two sides of a single Full run. Rebuilt
+runner and scorer images can have different IDs even on consecutive promotions.
+Keep each configuration's rankings separate. The original reference panel
+remains available under `record_board.best`. Read `record_board.latest_promotion`
+for the latest pair, or `promotions` in the leaderboard JSON for the whole sequence.
+
+After a predictor merge, the maintainer's scheduled client checks for missing
+receipts and opens a separate PR using the repository's dedicated GitHub App.
+It runs outside GitHub Actions and requires the maintainer's machine to be online.
+It never merges. The owner reviews the registration PR and its source run.
+The usual push to `dev` publishes the updated standings. Maintenance changes
+and existing registrations require no new measurements.
+
+For a manual import, verify the merged PR, the successful `pull_request`
+run of `compare.yml` and its promotion-full artifact. Use the most recent
+successful check before integration that matches both Git parents. Verify the
+artifact digest and the test merge named in the artifact. Download the original
+`comparison.json` within the 30-day retention period. A missing or mismatched
+report needs maintainer review. Never substitute a manual run or a rounded
+score from a PR description.
+
+From a trusted Linux checkout and a new topic branch based on current `dev`,
+run the importer with the integrated merge ID, PR number and verified run
+metadata. For example, the source for [#35](https://github.com/zhoubay/hack-af/pull/35)
+was [run 52479377128](https://github.com/zhoubay/hack-af/actions/runs/52479377128).
+
+```bash
+python3 -IB tools/promotions.py --revision 3a00dcc8b84d1a58895b96132cf5a8aaf2d9c195 \
+  --pr 35 --run 52479377128 --attempt 1 --report /path/to/comparison.json
+```
+
+The importer verifies both submissions, all 1,000 cases on each side,
+the promotion gate and a strict paired gain. It writes the candidate to
+`records/evidence/<merge>.1000.json` and the paired base and run metadata
+to `records/promotions/<merge>.json`. The latter preserves the exact base
+in this run even when the base already has a receipt on another configuration.
+The base is used only for the paired comparison. Both receipts must have
+the same report digest and identical settings. Rebuild with `make history`
+after committing the files and inspect the score and attribution before review.
 
 ## Record an integrated version
 

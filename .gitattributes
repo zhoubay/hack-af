@@ -2,3 +2,4 @@
 /benchmark/TMalign.cpp -text
 /benchmark/dev.tar.gz binary
 /submission/** -text
+/records/artifacts/**/changes.patch -text

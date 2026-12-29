@@ -70,8 +70,8 @@ def inspect(repo: Path, oid: str):
         revisions.snapshot(repo, oid, source)
         receipt = compare.package.pack(source / "submission", root / "version.zip")
         hashes = {k: receipt[k] for k in DIGESTS[:2]}
-        hashes["catalog_sha256"] = compare.digest(source / "rules/catalog.json")
-        return hashes, rules.validate(source)
+        hashes["catalog_sha256"] = rules.catalog_digest(source)
+        return hashes, revisions.catalog(repo, oid, source)
 
 
 def _metrics(settings, rows):

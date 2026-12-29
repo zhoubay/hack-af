@@ -31,7 +31,9 @@ def finish(repo: Path, proposal: Path, pin: dict):
         for path in (repo / "rules", repo / "tests"):
             if path.is_symlink():
                 raise ValueError("Do not link proposal directories")
-        for path in [*(repo / name for name in (*REPORTS, CATALOG)),
+        catalog = rules.catalog_digest(repo)
+        optional = (CATALOG,) if catalog is not None else ()
+        for path in [*(repo / name for name in (*REPORTS, *optional)),
                      *(repo / "tests").glob("test_*.py")]:
             if not path.is_file() or path.is_symlink() or path.stat().st_size > 256 << 10:
                 raise ValueError(f"Expected a regular, bounded file at {path}")
@@ -39,7 +41,7 @@ def finish(repo: Path, proposal: Path, pin: dict):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target)
         files = capture(stage, pin)
-        rules.validate(stage)
+        rules.validate(stage, allow_stale=rules.catalog_digest(stage) == pin["catalog_sha256"])
         for name, data in files.items():
             target = proposal / name
             target.parent.mkdir(parents=True, exist_ok=True)

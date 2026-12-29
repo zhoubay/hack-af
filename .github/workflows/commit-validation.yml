@@ -1,0 +1,47 @@
+name: hack-af · Validate commit experiments
+on:
+  push:
+    branches: [validation/commit-experiments]
+permissions:
+  contents: read
+jobs:
+  linux:
+    if: github.repository == 'zhoubay/hack-af'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify trusted kit, tests and offline history
+        run: |
+          set -euo pipefail
+          git --version
+          python3 --version
+          make kit check test
+          make history
+          bin/hack-af experiments --help
+          bin/hack-af improve --prepare-only --no-fetch --branch origin/dev --out build/prepared
+  smoke:
+    if: github.repository == 'zhoubay/hack-af' && contains(github.event.head_commit.message, '[harbor-smoke]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      HARBOR_TELEMETRY: '0'
+      LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Prepare local Harbor and the trusted Docker images
+        run: |
+          set -euo pipefail
+          make kit
+          python3 -IB -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -IB -m pip install -q 'harbor==0.31.0' 'harbor-framework-client==0.11.0'
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          make images
+      - name: Combine two synthetic commits and verify the local Oracle result
+        run: python -IBu tests/harbor_commit_smoke.py

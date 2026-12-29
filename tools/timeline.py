@@ -2,8 +2,11 @@
 from __future__ import annotations
 
 from base64 import b64encode
+from datetime import datetime, timezone
 from hashlib import sha256
 from html import escape
+
+from tools import record_board
 
 
 _LABELS = {"baseline": "Baseline", "record": "Record", "evaluated": "Evaluated",
@@ -47,6 +50,9 @@ def _version(index, row):
         f'<span><b>{key.title()}</b> {_text(", ".join(row["rules"][key]))}</span>'
         for key in ("added", "modified", "removed") if row["rules"][key])
     metrics = "".join(_metrics(item, len(results) > 1) for item in results)
+    state = {True: "Submission changed", False: "Submission unchanged"}.get(
+        row.get("submission_changed"), "Submission change unknown")
+    annotations = changes or "Catalog " + _text(row.get("catalog_status", "unspecified"))
     return f"""
 <article id="v{index}" data-kind="{_text(kinds)}">
   <div class="row">
@@ -58,7 +64,7 @@ def _version(index, row):
     </div>
     {metrics}
   </div>
-  <div class="changes">{changes or 'No catalog changes'}</div>
+  <div class="changes">{state} · {annotations}</div>
   <details><summary>Version details</summary>
     <div>Commit <code>{_text(row["commit"])}</code></div>
     <div>Parents <code>{parents}</code></div>
@@ -140,6 +146,40 @@ def _standings(board):
             f'<nav aria-label="Development tiers">{"".join(links)}</nav>{"".join(sections)}</section>')
 
 
+def _candidates(versions):
+    """Reviewed snapshots stay separate from ranks and only follow a known base."""
+    from tools import experiment_board, trial_links
+
+    commits = {row["commit"] for row in versions}
+    project = f"https://github.com/{trial_links.PROJECT}"
+    cards = []
+    for number, item in experiment_board.notes().items():
+        if item["base"] not in commits:
+            continue
+        link = f'{project}/pull/{int(number)}'
+        source = (f'<a href="{project}/actions/runs/{int(item["run"])}">GitHub Actions</a>'
+                  if item["source"] == "actions" else "Author report")
+        state = "Snapshot base" if item["base"] == versions[-1]["commit"] else "Earlier base"
+        cards.append(f"""
+<div class="candidate">
+  <p><a href="{link}">PR #{int(number)}</a> · {_text(item["author"])} · <code>{_text(item["decision"])}</code></p>
+  <h3>{_text(item["hypothesis"])}</h3>
+  <p>{source} · {int(item["cases"]):,} cases</p>
+  <p>Mean TM {item["mean"]:.7f} · {item["delta"]:+.7f} vs own base</p>
+  <details><summary>{state} <code>{_text(item["base"][:12])}</code></summary>
+    <p>Base <code>{_text(item["base"])}</code></p>
+    <p>PR head <code>{_text(item["head"])}</code></p>
+    <p>Tested <code>{_text(item["tested"])}</code></p>
+  </details>
+</div>""")
+    if not cards:
+        return ""
+    return ('<section class="board" id="candidates"><h2>Candidate snapshots · unranked</h2>'
+            '<p>Each change uses its own baseline. Matching means alone cannot establish equivalence. '
+            'Check <code>bin/hack-af brief --online</code> for current PR status.</p>'
+            f'<div class="proposals">{"".join(cards)}</div></section>')
+
+
 def render(history: dict, board=None) -> str:
     """Use commit order within each panel. Show the newest commit first."""
     rows = history["versions"]
@@ -152,14 +192,17 @@ def render(history: dict, board=None) -> str:
     versions = "".join(_version(i, rows[i]) for i in reversed(range(len(rows))))
     unscored = sum(row["kind"] == "unscored" for row in rows)
     integrity = b64encode(sha256(_SCRIPT.encode()).digest()).decode()
+    generated = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'sha256-{integrity}'">
 <title>Version history · hack-af</title><style>{_STYLE}</style></head>
 <body><main>
-<header><b>hack-af</b><h1>Version history</h1>
-<p>{len(rows)} commit{'' if len(rows) == 1 else 's'} · {unscored} unscored · {len(groups)} development panel{'' if len(groups) == 1 else 's'}</p></header>
+<header><b>hack-af</b> · <a href="contributors.html">Research contributions</a><h1>Version history</h1>
+<p>{len(rows)} commit{'' if len(rows) == 1 else 's'} · {unscored} unscored · {len(groups)} development panel{'' if len(groups) == 1 else 's'} · Generated {generated}</p></header>
+{record_board.html(board["record_board"]) if board and board.get("record_board") else ""}
+{_candidates(rows) if board else ""}
 {_standings(board)}
 <div class="row"><h2>Mean fixed TM-score</h2>
 <select id="panel" aria-label="Chart panel" hidden>{choices}</select></div>
@@ -222,6 +265,10 @@ main{max-width:920px;margin:auto;padding:40px 24px;overflow-wrap:anywhere}
 header{margin-bottom:34px}
 header b{font-size:12px;letter-spacing:.15em;color:#00705c}
 .board{margin:0 0 32px}
+.proposals{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:14px;margin:12px 0}
+.candidate{min-width:0;padding:14px 18px;background:white;border:1px solid #d5e0de;border-radius:12px}
+.candidate h3{line-height:1.35;margin:10px 0}.candidate details{margin-top:8px}
+.candidate p{font-variant-numeric:tabular-nums}
 .board nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin:16px 0}
 .board a{color:#006856;text-underline-offset:3px}
 .board nav a{display:grid;padding:12px 14px;background:#e0efea;border-radius:8px;text-decoration:none}

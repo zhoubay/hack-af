@@ -10,7 +10,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
-from evaluator.cases import digest, read_split
+from evaluator.cases import read_split
 from evaluator.scoring import score_prediction
 from evaluator.submission import freeze_submission
 from improve_contract import reward
@@ -75,7 +75,7 @@ def _predict(source, case, work, seed, uid):
 def compare(pin, base, candidate, dev, limit, *, verifier):
     if verifier and os.geteuid() != 0:
         raise RuntimeError("Verifier must be able to drop prediction privileges")
-    if digest(base / "rules/catalog.json") != pin["catalog_sha256"]:
+    if rules.catalog_digest(base) != pin["catalog_sha256"]:
         raise RuntimeError("Baseline catalog mismatch")
     try:
         meta, cases = read_split(dev, development_limit=limit)

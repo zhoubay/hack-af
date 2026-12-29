@@ -2,6 +2,41 @@
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 case "${1:-}" in
+    cloud)
+        shift
+        exec "${PYTHON:-python3}" -IB -X utf8 "$root/tools/cloud_client.py" "$@"
+        ;;
+    combination-review)
+        shift
+        exec "${PYTHON:-python3}" -IB "$root/tools/combination_review.py" "$@"
+        ;;
+    experiments)
+        shift
+        exec "${PYTHON:-python3}" -IB "$root/tools/experiment_archive.py" "$@"
+        ;;
+    contribute)
+        shift
+        exec "${PYTHON:-python3}" -IB "$root/tools/contribute.py" "$@"
+        ;;
+    brief|claim)
+        exec "${PYTHON:-python3}" -IB "$root/tools/community.py" "$@"
+        ;;
+    attempts)
+        shift
+        exec "${PYTHON:-python3}" -IB "$root/tools/attempt_archive.py" "$@"
+        ;;
+    replay)
+        shift
+        exec "${PYTHON:-python3}" -IB "$root/tools/replay.py" "$@"
+        ;;
+    history)
+        shift
+        exec "${PYTHON:-python3}" -IB "$root/tools/research_history.py" "$@"
+        ;;
+    find-trial)
+        shift
+        exec "${PYTHON:-python3}" -IB "$root/tools/trial_links.py" "$@"
+        ;;
     doctor)
         shift
         exec "${PYTHON:-python3}" -IB "$root/tools/doctor.py" "$@"
@@ -11,9 +46,23 @@ case "${1:-}" in
         exec "${PYTHON:-python3}" -IB "$root/tools/publish_preflight.py" "$@"
         ;;
     ''|-h|--help)
-        echo 'usage: hack-af {doctor,improve,preflight} ...'
-        echo '  doctor    Check the local baseline and optional trial dependencies'
-        echo '  improve   Run a Harbor trial or review an exported proposal'
+        echo 'usage: hack-af {cloud,experiments,brief,claim,contribute,attempts,replay,doctor,improve,import-trial,find-trial,history,preflight,combination-review} ...'
+        echo '  cloud       Plan, request or check a sponsored 12-case comparison without local Docker'
+        echo '  experiments  List, fetch or archive consented candidate commits and measurements'
+        echo '  improve --from-commit SHA [--from-commit SHA] [--reference-commit SHA]'
+        echo '  improve --reference-pr NUMBER[@SHA] --prepare-only    Pin read-only sources'
+        echo '  combination-review  Compare two local versions before integrating them'
+        echo '  brief       Show the full record, research queue and optional online candidates'
+    echo '  claim       Preview or post a temporary non-exclusive research claim'
+    echo '  contribute  Try plan --level auto for a browser review or a local experiment'
+        echo '              Try contribute quota to list optional host quota sources'
+        echo '  attempts    Check the archive or review a comment or PR for attribution'
+        echo '  replay      Inspect, stage or independently rerun a reviewed patch'
+    echo '  doctor    Check the local baseline and optional trial dependencies'
+        echo '  improve   Explore a complete predictor in Harbor. --auto-pr requires full 1,000-case gain'
+        echo '  import-trial  Retrieve an authorized Harbor trial and independently review it'
+        echo '  find-trial    Look up PRs by Trial ID or list trials for a PR'
+        echo '  history     Query rules, reviewed experiments and contributor profiles offline'
         echo '  preflight Check GitHub read access and baseline before a PR'
         echo 'Run hack-af COMMAND --help for options.'
         exit 0

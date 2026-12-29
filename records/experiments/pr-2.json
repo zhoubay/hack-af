@@ -1,0 +1,85 @@
+{
+  "pr": 2,
+  "rules": [
+    "R008",
+    "R009"
+  ],
+  "hypothesis": "Choose one intact chain from five draws by agreement with their median internal CA distance map.",
+  "predictor_patch": [
+    "@@ -201,2 +201,15 @@ def build(sequence, labels, rng):",
+    " ",
+    "+def consensus(chains):",
+    "+    \"\"\"Pick an intact chain close to the median of the CA distance maps.\"\"\"",
+    "+    length = len(chains[0])",
+    "+    if length < 4:",
+    "+        return chains[0]",
+    "+    i, j = np.triu_indices(length, k=3)",
+    "+    ca = np.stack([chain[:, 1] for chain in chains])",
+    "+    maps = np.linalg.norm(ca[:, i] - ca[:, j], axis=2)",
+    "+    target = np.median(maps, axis=0)",
+    "+    error = np.abs(maps - target).mean(axis=1)",
+    "+    return chains[np.argmin(error)]",
+    "+",
+    "+",
+    " def predict(sequence: str, seed: int) -> str:",
+    "@@ -204,3 +217,3 @@ def predict(sequence: str, seed: int) -> str:",
+    "     labels = secondary(sequence)",
+    "-    coords = build(sequence,labels,rng)",
+    "+    coords = consensus([build(sequence, labels, rng) for _ in range(5)])",
+    "     lines = []"
+  ],
+  "interpretation": "The quick gain reversed at 100 cases. The full gain was small and came with five chain builds per prediction. The extended and full numbers are maintainer-confirmed GitHub summaries, without archived per-case Actions data.",
+  "runs": [
+    {
+      "base": "a194b59403b8b0c50ab9c161bfbfddb91c06bc08",
+      "candidate": "2ef40c42e6fe3aec8ed6fbbc18c7abec32c8410c",
+      "source": "actions",
+      "run": 52234832417,
+      "count": 12,
+      "baseline_mean": 0.180917,
+      "candidate_mean": 0.183258,
+      "delta": 0.002342,
+      "valid": [
+        12,
+        12
+      ],
+      "wins": 8,
+      "ties": 1,
+      "losses": 3
+    },
+    {
+      "base": "88a29ea3e71cbe555d7b94ecd42fbddfbc079306",
+      "candidate": "62b1fbdec496826f7a5016cce5efa0e334ae3534",
+      "source": "actions-owner-summary",
+      "run": null,
+      "count": 100,
+      "baseline_mean": 0.196751,
+      "candidate_mean": 0.192917,
+      "delta": -0.003834,
+      "valid": [
+        100,
+        100
+      ],
+      "wins": 38,
+      "ties": 20,
+      "losses": 42
+    },
+    {
+      "base": "88a29ea3e71cbe555d7b94ecd42fbddfbc079306",
+      "candidate": "62b1fbdec496826f7a5016cce5efa0e334ae3534",
+      "source": "actions-owner-summary",
+      "run": null,
+      "count": 1000,
+      "baseline_mean": 0.190855,
+      "candidate_mean": 0.191321,
+      "delta": 0.000466,
+      "valid": [
+        1000,
+        1000
+      ],
+      "wins": 397,
+      "ties": 220,
+      "losses": 383
+    }
+  ]
+}

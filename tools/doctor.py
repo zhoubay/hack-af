@@ -1,8 +1,10 @@
 """Check the cached baseline and dependencies without starting an agent."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 
@@ -11,8 +13,33 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 from tools import dev_branch
 
+WINDOWS_TRIAL = ("Local experiments and live sessions require Linux amd64. Use WSL2 with "
+                 "Docker Compose and Harbor, or use bin\\hack-af.cmd contribute plan --level auto "
+                 "for a sponsored quick plan or a native Windows review.")
 
-def probe(*command):
+
+def _windows_kit():
+    """Check the tracked public kit without relying on Unix coreutils on PATH."""
+    try:
+        lines = (ROOT / "benchmark.sha256").read_text(encoding="ascii").splitlines()
+        if not lines:
+            return False
+        for line in lines:
+            match = re.fullmatch(r"([a-f0-9]{64})  (benchmark/[A-Za-z0-9_./-]+)", line)
+            if not match or ".." in match[2].split("/"):
+                return False
+            path = ROOT / match[2]
+            if path.resolve(strict=True) != path or not path.is_file():
+                return False
+            with path.open("rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != match[1]:
+                    return False
+        return True
+    except (OSError, ValueError, RuntimeError, AttributeError):
+        return False
+
+
+def probe(*command, timeout=45):
     # Do not forward provider or GitHub tokens or show raw diagnostics containing URLs.
     allow = {"PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "DOCKER_CONFIG", "DOCKER_CONTEXT",
              "DOCKER_HOST", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "XDG_RUNTIME_DIR",
@@ -22,7 +49,7 @@ def probe(*command):
                HARBOR_TELEMETRY="0", LITELLM_LOCAL_MODEL_COST_MAP="True", PYTHONDONTWRITEBYTECODE="1")
     try:
         result = subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=45)
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if result.returncode == 0:
@@ -36,6 +63,46 @@ def sqlite_available():
     except ImportError:
         return False
     return hasattr(sqlite3.Connection, "deserialize")
+
+
+def _docker_checks(run):
+    """Yield read-only runtime checks. Automatic routing stops at the first gap."""
+    compose = run("docker", "compose", "version", "--short") or ""
+    yield (bool(re.match(r"^v?(?:[2-9]|\d{2,})\.", compose)),
+           "Docker Compose v2+", "Check the Compose plugin in your Docker CLI.")
+    daemon = run("docker", "info", "--format", "{{.OSType}}")
+    yield daemon == "linux", "Linux Docker daemon", "Check docker info and access to the local Docker service."
+    if daemon == "linux":
+        images = run("docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}",
+                     "hack-af-runner:rc1", "hack-af-scorer:rc1")
+        yield ((images or "").splitlines() == ["linux/amd64"] * 2,
+               "Default runner and scorer images for linux/amd64", "Run make setup.")
+
+
+def trial_gap():
+    """Short local capability probes for automatic selection. Full checks still gate trials."""
+    if sys.platform == "win32":
+        return WINDOWS_TRIAL
+    if not sys.platform.startswith("linux") or os.uname().machine != "x86_64":
+        return "The local experiment requires a Linux amd64 host."
+    if sys.version_info < (3, 12) or not sqlite_available():
+        return "Use Python 3.12+ with SQLite deserialize for Harbor."
+
+    def quick(*command):
+        return probe(*command, timeout=3)
+
+    if quick("git", "rev-parse", "--is-shallow-repository") != "false":
+        return "A full Git checkout is unavailable."
+    if quick("sha256sum", "--version") is None:
+        return "The local checksum tool is unavailable."
+    for ok, label, _ in _docker_checks(quick):
+        if not ok:
+            return f"{label} unavailable or incompatible."
+    # Harbor's cold Python import may outlast the short routing timeout.
+    # The full trial check runs the CLI and validates its version once.
+    if not shutil.which("harbor"):
+        return "The Harbor CLI is unavailable."
+    return None
 
 
 def check(branch, trial):
@@ -55,6 +122,13 @@ def check(branch, trial):
             "Check Git and the selected branch. Fetch your trusted remote first.")
     if branch == dev_branch.DEFAULT and "upstream" in (probe("git", "remote") or "").splitlines():
         print("NOTE  For a fork with the project at upstream, use --branch upstream/dev.")
+    if sys.platform == "win32":
+        require(_windows_kit(), "Public kit checksums", "Check the tracked benchmark files.")
+        if trial:
+            require(False, "Windows trial unavailable", WINDOWS_TRIAL)
+        elif not errors:
+            print("Next  bin\\hack-af.cmd contribute plan --level auto")
+        return int(bool(errors))
     require(probe("sha256sum", "-c", "--quiet", "benchmark.sha256") is not None,
             "Public kit checksums", "Check GNU coreutils and run make kit in a trusted checkout.")
     if trial:
@@ -67,17 +141,8 @@ def check(branch, trial):
                 "Harbor CLI", "Activate the Harbor environment described in docs/improve.md.")
         if version and version != "0.31.0":
             print("NOTE  This project was tested with Harbor 0.31.0.")
-        compose = probe("docker", "compose", "version", "--short") or ""
-        require(bool(re.match(r"^v?(?:[2-9]|\d{2,})\.", compose)),
-                "Docker Compose v2+", "Check the Compose plugin in your Docker CLI.")
-        daemon = probe("docker", "info", "--format", "{{.OSType}}")
-        require(daemon == "linux", "Linux Docker daemon",
-                "Check docker info and access to the local Docker service.")
-        if daemon == "linux":
-            images = probe("docker", "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}",
-                           "hack-af-runner:rc1", "hack-af-scorer:rc1")
-            require((images or "").splitlines() == ["linux/amd64"] * 2,
-                    "Default runner and scorer images for linux/amd64", "Run make setup.")
+        for check_result in _docker_checks(probe):
+            require(*check_result)
     if errors:
         print("See docs/improve.md or docs/improve.zh-CN.md for setup steps.")
     elif trial:

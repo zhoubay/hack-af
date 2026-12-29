@@ -44,6 +44,19 @@ class MilestoneTests(unittest.TestCase):
         self.git("commit", "-qm", "Fixture")
         return self.git("rev-parse", "HEAD")
 
+    def test_whole_submission_without_ids_and_required_explanation(self):
+        self.source.write_text("def rewritten(): pass\n")
+        inherited = milestone.export(self.repo, self.save(), self.root / "inherited")
+        self.assertEqual(inherited["catalog_sha256"], sha256(self.catalog.read_bytes()).hexdigest())
+        self.catalog.unlink()
+        plain = milestone.export(self.repo, self.save(), self.root / "plain")
+        self.assertIsNone(plain["catalog_sha256"])
+        self.assertEqual(inherited["archive_sha256"], plain["archive_sha256"])
+        self.assertEqual(plain["whitebox_review"], "pending")
+        (self.repo / "submission/RULES.md").unlink()
+        with self.assertRaisesRegex(ValueError, "RULES.md"):
+            milestone.export(self.repo, self.save(), self.root / "incomplete")
+
     def test_exact_rebuild_from_tag_after_main_advances(self):
         self.git("tag", "-a", "round/one", "-m", "First handoff")
         self.git("update-ref", "refs/remotes/upstream/main", self.base)

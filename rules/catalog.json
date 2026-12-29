@@ -49,8 +49,8 @@
       "id": "R005",
       "name": "Rank candidate blocks",
       "when": "Order the candidates at a growth step before applying clearance checks.",
-      "basis": "Phase 2 pilot, RULES.md section Geometry and search. The weights assigned in build and the terms in rank encode hand-chosen preferences for compactness and space to continue growth.",
-      "limits": "A lower local cost need not improve the final score. Flexible regions may become too compact.",
+      "basis": "Phase 2 pilot and the first-block centroid hypothesis from PR #8, adapted in RULES.md section Geometry and search. Only first-block compactness uses the candidate CA centroid. The tip retains its origin-based radius initially. Later blocks use the prefix centroid.",
+      "limits": "First-block centering may overcompact extended segments. The tip can retain an origin bias. Compare with origin-based compactness restored while leaving the tip and subsequent ranking unchanged.",
       "code": {"predict.py": ["build", "distances", "rank"]},
       "depends_on": ["R002"]
     },

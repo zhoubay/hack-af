@@ -1,0 +1,86 @@
+{
+  "pr": 8,
+  "rules": [
+    "R005"
+  ],
+  "hypothesis": "Rank the first block around its own CA centroid to remove an artificial N-terminal anchor. Retain the prefix centroid for later blocks.",
+  "predictor_patch": [
+    "@@ -130,3 +130,4 @@ def rank(old, options, buried):",
+    "     ca = old[:,1,:]",
+    "-    center = ca.mean(axis=0) if m else np.zeros(3)",
+    "+    # With no prefix, use each candidate's centroid to avoid anchoring at CA 1.",
+    "+    center = ca.mean(axis=0) if m else x.mean(axis=1, keepdims=True)",
+    "     radius2 = np.sum((x-center)**2,axis=2)"
+  ],
+  "interpretation": "The first 100 examples regressed in both environments. The larger GitHub panel recovered a small gain with many individual losses. The local diagnostic disabled AVX512 and AVX2 dispatch and used a different baseline commit. Compare within a run only.",
+  "runs": [
+    {
+      "base": "a194b59403b8b0c50ab9c161bfbfddb91c06bc08",
+      "candidate": "d62b026735b29160f3913408140e851361d801d8",
+      "source": "actions",
+      "run": 52234754713,
+      "count": 12,
+      "baseline_mean": 0.180917,
+      "candidate_mean": 0.184033,
+      "delta": 0.003117,
+      "valid": [
+        12,
+        12
+      ],
+      "wins": 3,
+      "ties": 7,
+      "losses": 2
+    },
+    {
+      "base": "a194b59403b8b0c50ab9c161bfbfddb91c06bc08",
+      "candidate": "d62b026735b29160f3913408140e851361d801d8",
+      "source": "local-no-avx512-avx2",
+      "run": null,
+      "count": 100,
+      "baseline_mean": 0.197002,
+      "candidate_mean": 0.195775,
+      "delta": -0.001227,
+      "valid": [
+        100,
+        100
+      ],
+      "wins": 23,
+      "ties": 44,
+      "losses": 33
+    },
+    {
+      "base": "7e23f7626a109d05944129c8935b9f4873e74434",
+      "candidate": "91b2fe9092696bb637be4484514e0b0095a49867",
+      "source": "actions",
+      "run": 52210354590,
+      "count": 100,
+      "baseline_mean": 0.196751,
+      "candidate_mean": 0.195775,
+      "delta": -0.000976,
+      "valid": [
+        100,
+        100
+      ],
+      "wins": 23,
+      "ties": 44,
+      "losses": 33
+    },
+    {
+      "base": "7e23f7626a109d05944129c8935b9f4873e74434",
+      "candidate": "91b2fe9092696bb637be4484514e0b0095a49867",
+      "source": "actions",
+      "run": 52210354590,
+      "count": 1000,
+      "baseline_mean": 0.1908553,
+      "candidate_mean": 0.1916281,
+      "delta": 0.0007728,
+      "valid": [
+        1000,
+        1000
+      ],
+      "wins": 310,
+      "ties": 419,
+      "losses": 271
+    }
+  ]
+}

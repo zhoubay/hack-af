@@ -22,9 +22,8 @@ class FlowTests(unittest.TestCase):
         self.repo.mkdir()
         self.git("init", "--quiet", "--template=")
         self.git("symbolic-ref", "HEAD", "refs/heads/dev")
-        for folder in ("submission", "rules"):
-            shutil.copytree(improve.ROOT / folder, self.repo / folder)
-        self.git("add", "submission", "rules")
+        shutil.copytree(improve.ROOT / "submission", self.repo / "submission")
+        self.git("add", "submission")
         self.git("commit", "-qm", "test")
         self.base = self.git("rev-parse", "HEAD")
         self.out = self.tmp / "out"
@@ -48,6 +47,7 @@ class FlowTests(unittest.TestCase):
         self.assertEqual(improve.seconds("30m"), 1800)
         for flags in ([], ["--agent", "oracle", "--check-only"],
                       ["--auto-pr", "--agent", "oracle", "--tier", "quick"],
+                      ["--auto-pr", "--agent", "oracle", "--tier", "extended"],
                       ["--auto-pr", "--agent", "oracle", "--rounds", "2"],
                       ["--proposal", "x", "--check-only", "--auto-pr"],
                       ["--auto-pr", "--agent", "oracle", "--runner-image", "custom"],
@@ -94,6 +94,18 @@ class FlowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("--prepare-only")
 
+    def test_selected_task_uses_pinned_branch_and_only_reviewed_prompt(self):
+        self.call("--prepare-only", "--research-task", "T003")
+        assignment = (self.out / "hack-af-improve/instruction.md").read_text()
+        self.assertIn("T003", assignment)
+        self.assertIn(self.base, assignment)
+        self.assertNotIn("Edit `submission/", assignment)
+        self.assertEqual(json.loads((self.out / "run.json").read_bytes())["rounds"][0]["research_task"], "T003")
+        with self.assertRaisesRegex(ValueError, "Unknown task"):
+            self.call("--prepare-only", "--research-task", "custom")
+        with self.assertRaisesRegex(ValueError, "when starting"):
+            self.call("--proposal", "path", "--research-task", "T001")
+
     def test_credentials_never_written_or_forwarded(self):
         self.out.mkdir()
         args = self.args("--dry-run", "--model", "openai/example", "--budget", "2h")
@@ -131,12 +143,11 @@ class FlowTests(unittest.TestCase):
 
         def agent(args, work, task, base):
             seen.append(base)
-            src = task / "environment/base"
+            src = task / ("environment/base" if len(seen) == 1 else "environment/research/seed")
             prop = work / "proposal"
             prop.mkdir()
             shutil.copytree(src / "submission", prop / "submission")
-            (prop / "rules").mkdir()
-            shutil.copyfile(src / "rules/catalog.json", prop / "rules/catalog.json")
+            self.assertFalse((src / "rules/catalog.json").exists())
             with (prop / "submission/RULES.md").open("a") as notes:
                 notes.write(f"\nFixture {len(seen)}\n")
             for name in ("proposal.md", "experiments.json", "ablation.json"):
@@ -147,7 +158,7 @@ class FlowTests(unittest.TestCase):
             return prop, check
 
         def simulate_score(repo, base, prop, evidence, **kwargs):
-            result = host_review(repo, base, prop, evidence, check_only=True)
+            result = host_review(repo, base, prop, evidence, check_only=True, lineage=kwargs.get("lineage"))
             agent.result.update(result["sources"])
             # Only the host score is simulated. Rebuild and validate real local Git objects.
             if len(seen) == 1:
@@ -163,7 +174,18 @@ class FlowTests(unittest.TestCase):
         submit.assert_not_called()
         candidate = report["rounds"][0]["candidate_commit"]
         self.assertNotEqual(candidate, self.base)
-        self.assertEqual(seen, [self.base, candidate, candidate])
+        self.assertEqual(seen, [self.base] * 3)
+        # A later candidate can be recovered from the original repository
+        # after the local relay checkout has gone away.
+        for index, row in enumerate(report["rounds"][1:], start=2):
+            self.assertEqual(row["start_commit"], candidate)
+            folder = self.out / f"round-{index:02d}" / "review"
+            # Background maintenance may still write .git/ after the final
+            # fetch, racing TemporaryDirectory cleanup on fast CI runners.
+            self.git("fetch", "--no-auto-gc", "--no-tags", str(folder / "candidate.bundle"),
+                     "refs/heads/proposal")
+            self.assertEqual(self.git("rev-parse", "FETCH_HEAD^"), self.base)
+            self.assertIn("Fixture 1", self.git("show", "FETCH_HEAD:submission/RULES.md"))
         self.assertEqual(self.git("rev-parse", "dev"), self.base)
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.assertIn("no_improvement", (self.out / "round-03/hack-af-improve/instruction.md").read_text())
@@ -200,7 +222,7 @@ class FlowTests(unittest.TestCase):
                 patch.object(improve.improve_publish, "publish") as submit:
             report = self.call("--proposal", "previous", "--auto-pr")
             self.assertEqual(report["rounds"][0]["publication"], "not_eligible")
-            self.assertEqual(review.call_args.kwargs["tier"], "extended")
+            self.assertEqual(review.call_args.kwargs["tier"], "full")
             submit.assert_not_called()
             self.out = self.tmp / "second"
             result.update(eligible=True, status="improved", delta=0.02)

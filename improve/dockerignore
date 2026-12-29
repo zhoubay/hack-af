@@ -16,3 +16,5 @@ runner/*
 !finish.py
 !improve_contract.py
 !rules.py
+!history.py
+!history.json

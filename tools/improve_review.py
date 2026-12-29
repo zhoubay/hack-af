@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 from tools.improve_contract import CATALOG, PIN, REPORTS, _oid, collect, reward
 from tools.tiers import SIZES
+from tools import trial_links
 
 
 def _git(repo, *args, data=b"", timestamp=None):
@@ -66,7 +67,7 @@ def _candidate(repo, base, files, work):
         meta, name = line.split(b"\t", 1)
         mode, blob, _ = meta.split()
         modes[name] = mode
-        if name.startswith(b"submission/"):
+        if name.startswith(b"submission/") or name == CATALOG.encode():
             key = name.decode("ascii")
             old[key] = _git(work, "cat-file", "blob", blob.decode())
             if key not in files:  # Complete replacement of submission, overlay tests.
@@ -90,6 +91,7 @@ def _candidate(repo, base, files, work):
     tree = _git(work, "write-tree").decode().strip()
     # Repeated reviews of the same bytes must yield the same candidate ID.
     timestamp = int(_git(work, "show", "-s", "--format=%ct", base)) + 1
+    # Keep the original message bytes so legacy reviews retain their SHA.
     candidate = _git(work, "commit-tree", tree, "-p", base, "-m",
                      "Propose a Harbor rule experiment", timestamp=timestamp).decode().strip()
     _git(work, "update-ref", "refs/heads/proposal", candidate)
@@ -105,7 +107,7 @@ def _compare(repo, base, candidate, out, tier, check_only, runner_image, scorer_
                "--runner-image", runner_image, "--scorer-image", scorer_image]
     if check_only:
         command.append("--check-only")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GH_", "GITHUB_"))}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "GH_", "GITHUB_", "HARBOR_"))}
     process = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, env=env)
     # Exit 1 can still be a completed comparison with validity regressions.
     report = out / "comparison.json"
@@ -122,7 +124,13 @@ def _compare(repo, base, candidate, out, tier, check_only, runner_image, scorer_
 
 
 def eligible(review: dict) -> bool:
-    """Gate a PR from an in-memory host result. This never authenticates a file."""
+    """Only a fresh full panel can authorize publication, never an archived score."""
+    return (review.get("tier") == "full" and not review.get("archive_only")
+            and positive_measurement(review))
+
+
+def positive_measurement(review: dict) -> bool:
+    """Also understand legacy 100-case reports for reading old evidence only."""
     try:
         gain = reward(review["base_score"], review["candidate_score"],
                       review["base_valid_rate"], review["candidate_valid_rate"])
@@ -171,6 +179,8 @@ def _markdown(result):
         f"Status **{result['status']}** · PR gate **{'passed' if result['eligible'] else 'closed'}**",
         "",
     ]
+    if "research_task" in result:
+        lines.extend([f"Research task `{result['research_task']}`", ""])
     if result["status"] == "checked":
         lines.append("Only static checks ran. This review has no measured reward.")
     else:
@@ -191,15 +201,33 @@ def _markdown(result):
         ])
     lines.extend([
         "", "See [paired evidence](comparison/comparison.md) for rule changes and case statistics.",
-        "PRs require a positive gain on 100 or 1,000 cases with both sides fully valid.",
+        "PRs require a positive gain on all 1,000 development cases with both sides fully valid.",
         "Agent notes, experiments and ablations are unverified. Proposed tests have not run.",
         "A maintainer still reviews white-box eligibility and provenance.", "",
     ])
+    if "parents" in result:
+        lines.extend(["Exploration start: `" + result["start_commit"] + "`",
+                      "Archived inputs: " + ", ".join(result["parents"]), ""])
+    if "reference_prs" in result:
+        lines.extend(["## Read-only PR sources", "", "No PR was applied automatically.", ""])
+        for row in result["reference_prs"]:
+            project = row["repository"]
+            number, head = row["number"], row["head_commit"]
+            stale = " (older than this experiment's dev)" if row["base_commit"] != result["base_commit"] else ""
+            lines.extend([f"- [#{number}](https://github.com/{project}/pull/{number}) at "
+                          f"[`{head}`](https://github.com/{project}/commit/{head})",
+                          f"  PR base `{row['base_commit']}`{stale}, merge base `{row['merge_base']}`, "
+                          f"submission SHA-256 `{row['submission_sha256']}`"])
+        lines.append("")
+    if "harbor" in result:
+        lines.extend([trial_links.markdown(result), ""])
     return "\n".join(lines)
 
 
 def review(repo: Path, base_commit: str, proposal: Path, out: Path, *, tier="quick",
-           check_only=False, runner_image="hack-af-runner:rc1", scorer_image="hack-af-scorer:rc1") -> dict:
+           lineage=None, archive_only=False,
+           check_only=False, harbor=None, trial_check=None, research_task=None,
+           runner_image="hack-af-runner:rc1", scorer_image="hack-af-scorer:rc1") -> dict:
     """Independently score a candidate, leaving the source repository untouched."""
     if tier not in SIZES:
         raise ValueError("Expected a named public tier")
@@ -211,9 +239,13 @@ def review(repo: Path, base_commit: str, proposal: Path, out: Path, *, tier="qui
         work, evidence = Path(tmp) / "repo.git", Path(tmp) / "evidence"
         evidence.mkdir(mode=0o700)
         candidate, complexity = _candidate(repo, base_commit, files, work)
+        patch = patch_bytes(work, base_commit, candidate)
+        if research_task is not None:
+            from tools import community
+            if community.task_spec(research_task)["kind"] == "review" and patch:
+                raise ValueError("Read-only audit requires an unchanged proposal")
         data = _compare(work, base_commit, candidate, evidence / "comparison", tier, check_only,
                         runner_image, scorer_image)
-        patch = patch_bytes(work, base_commit, candidate)
         result = {
             "base_commit": base_commit, "candidate_commit": candidate,
             "patch_sha256": hashlib.sha256(patch).hexdigest(), "tier": tier,
@@ -221,6 +253,23 @@ def review(repo: Path, base_commit: str, proposal: Path, out: Path, *, tier="qui
             "complexity": complexity, "rules": data["rules"], "sources": data["sources"],
             "whitebox_review": "pending",
         }
+        if research_task is not None:
+            result["research_task"] = research_task
+        if lineage and lineage.get("parents"):
+            result.update(start_commit=lineage["start_commit"], parents=lineage["parents"],
+                          parent_experiments=lineage["parent_experiments"],
+                          combined_commits=lineage["combined_commits"])
+        if lineage and lineage.get("reference_prs"):
+            from tools import pr_inputs
+            result["reference_prs"] = pr_inputs.validate_records(lineage["reference_prs"])
+        if archive_only:
+            result["archive_only"] = True
+        if trial_check is not None:
+            for side in ("base", "candidate"):
+                if trial_check[side]["submission_sha256"] != data["sources"][side]["submission_sha256"]:
+                    raise ValueError("Agent submission changed after the Harbor trial")
+        if harbor is not None:
+            result["harbor"] = trial_links.validated(harbor, base_commit)
         if not check_only:
             result.update(_measure(data, tier))
         result["eligible"] = eligible(result)

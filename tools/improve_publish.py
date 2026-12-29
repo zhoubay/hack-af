@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import time
 from urllib.parse import urlencode
 
-from tools import dev_branch, improve_review
+from tools import dev_branch, improve_review, research_refs, trial_links
 
 _LOGIN = r"[A-Za-z0-9][A-Za-z0-9-]{0,38}"
 
@@ -60,7 +60,10 @@ class GitHub:
                 return None
             if response.status not in (200, 201, 202):
                 raise PublishError(f"GitHub {method} {path} returned HTTP {response.status}.")
-            return json.loads(response.read())
+            payload = json.loads(response.read())
+            if missing and payload is None:
+                raise PublishError("Only HTTP 404 can indicate a missing GitHub resource.")
+            return payload
         except (OSError, http.client.HTTPException, ValueError):
             raise PublishError(f"GitHub {method} {path} failed. Check access and retry.") from None
         finally:
@@ -95,13 +98,15 @@ def _tip(client, repo, branch, *, missing=False):
     return result["object"]["sha"]
 
 
-def _head_repo(client, upstream, login):
+def _head_repo(client, upstream, login, *, create):
     owner, name = upstream.split("/")
     if owner.lower() == login.lower():
         return upstream
     target = f"{login}/{name}"
     fork = client.api("repos/" + target, missing=True)
     if fork is None:
+        if not create:
+            raise PublishError("The prior PR's fork is missing. Inspect it before retrying.")
         client.api(f"repos/{upstream}/forks", {"default_branch_only": True})
         for delay in (1, 2, 4, 8):
             time.sleep(delay)
@@ -121,8 +126,8 @@ def _validate_fork(fork, target, upstream):
         raise PublishError(f"Expected a direct fork of {upstream} with matching visibility at {target}.")
 
 
-def _proposal(review, agent, login):
-    # Use only IDs, digests and host metrics. Agent-written prose remains in the diff.
+def _proposal(review, agent, login, references=None):
+    # Include only host-approved references. Agent-written prose stays in the diff.
     rules = []
     for change in ("added", "modified", "removed"):
         ids = review["rules"][change]
@@ -134,14 +139,20 @@ def _proposal(review, agent, login):
     counts = [review[key] for key in ("wins", "ties", "losses")]
     if not all(type(v) is int and v >= 0 for v in counts) or sum(counts) != n:
         raise PublishError("Invalid paired counts.")
-    title = f"Improve rule-based predictions on {tier} development cases ({review['delta']:+.6f})"
+    title = f"Improve predictor on {n:,} development cases ({review['delta']:+.6f})"
+    if agent in ("Hub trial", "local trial"):
+        attribution = f"Submitted by `{login}` from the Harbor trial referenced below."
+    elif agent == "exported proposal":
+        attribution = f"Submitted by `{login}` from an exported proposal."
+    else:
+        attribution = f"Submitted by `{login}` with Harbor agent `{agent}`. The agent proposed the candidate."
     body = [
         "## Starting point", "",
-        f"Submitted by `{login}` with Harbor agent `{agent}`. The agent proposed the rule changes.",
+        attribution,
         f"Based on community commit `{base}`. Reviewed candidate `{candidate}`.",
         f"Patch SHA-256 `{review['patch_sha256']}`.", "",
-        "## Rule changes", "", *rules, "",
-        "See `submission/RULES.md` and `rules/catalog.json` for assumptions, limitations and sources.",
+        "## Legacy catalog differences (optional)", "", *rules, "",
+        "Review the complete commit and `submission/RULES.md` for assumptions, limitations and sources.",
         "", "## Public development evidence", "",
         "| Tier | Mean fixed TM-score | Valid on both sides | Wins / ties / losses | Median runtime |",
         "| --- | --- | --- | --- | --- |",
@@ -153,27 +164,56 @@ def _proposal(review, agent, login):
         "Review the rule explanations, attribution, licensing and regressions before merging.",
         "Revert this change if it introduces regressions.",
     ]
+    if "parents" in review:
+        parents, start = review["parents"], review["start_commit"]
+        if (not isinstance(parents, list) or not parents or start not in [base, *parents]
+                or any(not isinstance(x, str) or not re.fullmatch("[a-f0-9]{40}", x) for x in parents)):
+            raise PublishError("Invalid experiment ancestry.")
+        body.extend(["", "## Archived inputs", "", f"Exploration start `{start}`",
+                     *(f"- `{oid}`" for oid in parents)])
+    if "reference_prs" in review:
+        from tools import pr_inputs
+        sources = pr_inputs.validate_records(review["reference_prs"])
+        body += ["", "## Read-only PR sources", "",
+                 "These snapshots were available for inspection. Access alone gives no credit.", ""]
+        for item in sources:
+            n, head = item["number"], item["head_commit"]
+            body.append(f"- [#{n} @ `{head}`](https://github.com/{trial_links.PROJECT}/pull/{n}/commits/{head}) "
+                        f"· submission `{item['submission_sha256']}`")
+    body += ["", "## Integration review", "",
+             "Identify any reused or replaced behavior, original authors, and the test that distinguishes "
+             "alternatives. Report untested comparisons explicitly. Record research credit separately."]
+    if "research_task" in review:
+        from tools import community
+        community.task_prompt(review["research_task"])
+        body.extend(["", f"Community research task `{review['research_task']}`"])
+    if "harbor" in review:
+        body.extend(["", trial_links.markdown(review)])
+    if references is not None:
+        body.extend(["", research_refs.section(research_refs.record(review, references))])
     return title, "\n".join(body)
 
 
 def publish(repo: Path, review: dict, *, bundle: Path, agent: str,
-            upstream="zhoubay/hack-af", client=None) -> dict:
+            upstream="zhoubay/hack-af", client=None, references=None) -> dict:
     """Accept only a fresh in-memory host review. No agent reports or cached approvals."""
     try:
         if (not re.fullmatch(_LOGIN + r"/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}", upstream)
                 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ /:+-]{0,99}", agent)):
             raise PublishError("Expected a GitHub owner/repository and a short agent name.")
         if review["eligible"] is not True or not improve_review.eligible(review):
-            raise PublishError("A passing extended or full host review is required.")
+            raise PublishError("A passing full 1,000-case host review is required.")
+        if references is not None:
+            research_refs.check(repo, review["research_task"], review["base_commit"], references)
         with TemporaryDirectory(prefix="hack-af-publish-") as directory:
             temp = Path(directory)
             _verify_bundle(repo, bundle, temp, review)
-            return _submit(client or GitHub(), temp, review, upstream, agent)
+            return _submit(client or GitHub(), temp, review, upstream, agent, references)
     except (KeyError, TypeError, ValueError, AttributeError):
         raise PublishError("Invalid host review or unexpected GitHub response.") from None
 
 
-def _submit(client, temp, review, upstream, agent):
+def _submit(client, temp, review, upstream, agent, references=None):
     base, candidate = review["base_commit"], review["candidate_commit"]
     branch = "harbor/" + candidate
     pulls = f"repos/{upstream}/pulls"
@@ -185,13 +225,20 @@ def _submit(client, temp, review, upstream, agent):
     login = client.api("user")["login"]
     if not re.fullmatch(_LOGIN, login):
         raise PublishError("Expected a GitHub user login.")
-    title, body = _proposal(review, agent, login)
+    title, body = _proposal(review, agent, login, references)
     check_dev()
-    head_repo = _head_repo(client, upstream, login)
     head = f"{login}:{branch}"
-    prior = client.api(pulls + "?" + urlencode({"head": head, "base": dev_branch.TARGET, "state": "all"}))
-    if not isinstance(prior, list) or len(prior) > 1:
-        raise PublishError("Unexpected results looking up the PR. Check it manually.")
+
+    def history():
+        # Filtering by base would hide retargeted PRs. Two matches already block reuse.
+        query = urlencode({"head": head, "state": "all", "per_page": 2})
+        matches = client.api(pulls + "?" + query)
+        if not isinstance(matches, list) or len(matches) > 1:
+            raise PublishError("Unexpected results looking up the PR. Check it manually.")
+        return matches
+
+    prior = history()
+    head_repo = _head_repo(client, upstream, login, create=not prior)
     tip = _tip(client, head_repo, branch, missing=True)
     if tip is None and not prior:
         check_dev()
@@ -200,6 +247,9 @@ def _submit(client, temp, review, upstream, agent):
     if tip != candidate:
         raise PublishError("The topic branch changed or disappeared. Refusing to overwrite it.")
     check_dev()
+    if not prior:
+        # Another publisher may have finished while we prepared or checked the branch.
+        prior = history()
     pr = prior[0] if prior else client.api(pulls, {
         "base": dev_branch.TARGET, "head": branch if head_repo == upstream else head,
         "title": title, "body": body, "maintainer_can_modify": False,
@@ -211,6 +261,12 @@ def _submit(client, temp, review, upstream, agent):
             or pr["head"]["repo"]["full_name"].lower() != head_repo.lower()
             or pr["head"]["ref"] != branch or pr["head"]["sha"] != candidate):
         raise PublishError("Closed or mismatched PR. Inspect the branch and PR before retrying.")
+    if references is not None:
+        if (pr["user"]["login"].lower() != login.lower()
+                or research_refs.published(pr["body"]) != research_refs.record(review, references)):
+            raise PublishError("PR references differ. Inspect the existing PR before retrying.")
+    if prior and "harbor" in review:
+        trial_links.associate(client, upstream, pr, login, review)
     return {"url": f"https://github.com/{upstream}/pull/{number}", "number": number,
             "head_repo": head_repo, "branch": branch, "base_branch": dev_branch.TARGET,
             "base": base, "candidate": candidate,

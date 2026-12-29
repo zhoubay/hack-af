@@ -69,6 +69,17 @@ class ImprovementTaskTests(unittest.TestCase):
         self.assertEqual(receipt["base_commit"], self.base)
         self.assertEqual(receipt["reserved_tests"], ["tests/test_unsafe.py"])
         self.assertEqual(receipt["limit"], 12)
+        history = self.env / "history.json"
+        self.assertEqual(receipt["history_sha256"], hashlib.sha256(history.read_bytes()).hexdigest())
+        self.assertEqual(json.loads(history.read_text())["base_commit"], self.base)
+        view = [sys.executable, "-IB", str(self.env / "history.py")]
+        self.assertEqual(json.loads(subprocess.check_output(view))["versions"][0]["commit"], self.base)
+        filtered = json.loads(subprocess.check_output(view + ["--rule", "R001"]))
+        self.assertIsNone(filtered["changes"][0]["change"]["before"])
+        self.assertEqual(json.loads(subprocess.check_output(view + ["--experiments"]))["experiments"], [])
+        self.assertIn("COPY history.py history.json /opt/af/", (self.env / "Dockerfile").read_text())
+        self.assertIn("!history.json", (self.env / ".dockerignore").read_text())
+        self.assertIn("!history.py", (self.env / ".dockerignore").read_text())
         self.assertEqual((self.env / "base/submission/predict.py").read_bytes(), original)
         self.assertEqual(set(self.inventory(self.env / "base")), {
             "submission/predict.py", "submission/RULES.md", "rules/catalog.json", "rules/README.md"})
@@ -93,6 +104,10 @@ class ImprovementTaskTests(unittest.TestCase):
                "--repo", str(self.repo), "--base", self.base, "--out", str(second)]
         self.assertEqual(json.loads(subprocess.check_output(cli, cwd=self.root)), receipt)
         self.assertEqual(self.inventory(self.task), self.inventory(second))
+        history.write_bytes(history.read_bytes() + b" ")
+        changed = subprocess.run(view, capture_output=True, text=True)
+        self.assertNotEqual(changed.returncode, 0)
+        self.assertIn("History differs", changed.stderr)
 
     def test_reject_ambiguous_stale_or_moved_branch(self):
         self.source.write_text("X = 2\n")
@@ -181,3 +196,43 @@ class ImprovementTaskTests(unittest.TestCase):
                 verify.verify(artifact, logs)
                 self.assertEqual(float((logs / "reward.txt").read_text()), 0)
                 self.assertEqual(predict.call_count, 24)
+
+    def test_handoff_with_outdated_or_missing_catalog_preserves_full_submission(self):
+        pin = improve_task.build(self.repo, self.base, self.task)
+        repo = self.root / "repo"
+        shutil.copytree(self.env / "base", repo)
+        (repo / "submission/predict.py").write_text("from replacement import solve\n")
+        (repo / "submission/replacement.py").write_text("def solve(): pass\n")
+        for name in ("proposal.md", "experiments.json", "ablation.json"):
+            (repo / name).write_text('{"fixture":true}')
+        cases = [SimpleNamespace(id="fixture")]
+        with patch.object(sys, "path", [str(self.env), *sys.path]), patch.dict(sys.modules):
+            import feedback
+            import finish
+
+            for status in ("stale", "absent"):
+                artifact = self.root / status
+                artifact.mkdir()
+                if status == "absent":
+                    (repo / "rules/catalog.json").unlink()
+                files = finish.finish(repo, artifact, pin)
+                self.assertEqual("rules/catalog.json" in files, status == "stale")
+                self.assertIn("submission/replacement.py", files)
+                with patch.object(feedback, "read_split", return_value=({"version": "test"}, cases)), \
+                        patch.object(feedback, "_predict", return_value={"status": "ok", "score": .25}):
+                    report = feedback.compare(pin, self.env / "base", artifact, None, 1, verifier=False)
+                    self.assertFalse(any(report["rule_changes"].values()))
+                    self.assertEqual(report["delta"], 0)
+
+            (repo / "submission/RULES.md").unlink()
+            empty = self.root / "empty"
+            empty.mkdir()
+            with self.assertRaisesRegex(ValueError, "RULES.md"):
+                finish.finish(repo, empty, pin)
+
+        self.source.write_text("def replacement(): pass\n")
+        stale = improve_task.build(self.repo, self.save(), self.root / "stale-task", main="main")
+        self.assertEqual(stale["catalog_sha256"], pin["catalog_sha256"])
+        (self.repo / "rules/catalog.json").unlink()
+        plain = improve_task.build(self.repo, self.save(), self.root / "plain-task", main="main")
+        self.assertIsNone(plain["catalog_sha256"])

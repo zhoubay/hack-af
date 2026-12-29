@@ -1,7 +1,7 @@
 ---
-name: Propose a rule
-about: Coordinate a new idea or a change to an existing rule
-title: "[Rule] "
+name: Propose an experiment
+about: Coordinate a candidate program or a replication
+title: "[Experiment] "
 ---
 
 ## Hypothesis
@@ -12,7 +12,7 @@ How would you recognize a negative result?
 ## Starting point
 
 - Parent commit, related PRs and original authors
-- Existing rule IDs, or a proposed unused ID checked against history and open PRs
+- Archived inputs, including work used for reference only (legacy rule IDs optional)
 - Inputs, assumptions and dependencies
 
 ## How to test it

@@ -1,0 +1,30 @@
+[
+  {
+    "pr": 8,
+    "base": "d85b1065d9dfb53b1c4c43c8c7380ede51db0224",
+    "head": "d7bad2a131dca00036f585f09e63787c4e70d8eb",
+    "author": "zhoubay",
+    "hypothesis": "Center both first-block compactness and the tip penalty on each candidate.",
+    "decision": "rank",
+    "source": "actions",
+    "run": 52442875702,
+    "tested": "d2f4c9a02ba0ff8b8a2d124794ee358085d8564b",
+    "cases": 1000,
+    "mean": 0.1916281,
+    "delta": 0.0007932
+  },
+  {
+    "pr": 28,
+    "base": "d85b1065d9dfb53b1c4c43c8c7380ede51db0224",
+    "head": "3c50f26333441d491a0ac57cc50bc29a26e2b48d",
+    "author": "zhoubay",
+    "hypothesis": "Center first-block compactness alone and keep the tip penalty at the origin.",
+    "decision": "rank",
+    "source": "author",
+    "run": null,
+    "tested": "3c50f26333441d491a0ac57cc50bc29a26e2b48d",
+    "cases": 1000,
+    "mean": 0.1916281,
+    "delta": 0.0007932
+  }
+]

@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tools import publish_preflight as checks
 
@@ -133,7 +133,57 @@ class PreflightTests(unittest.TestCase):
             with patch.dict(upstream, {key: value}):
                 self.assertEqual(self.report()["reason"], "upstream_mismatch_or_inactive")
 
-    def test_nonowner_diagnoses_the_existing_fork_only(self):
+    @patch("http.client.HTTPSConnection")
+    def test_first_public_submission_is_nonblocking_without_verifying_writes(self, connect):
+        self.client = Reads(self.base, "contributor")
+        upstream = self.client.values[f"repos/{UPSTREAM}"]
+        upstream.update(private=False, visibility="public")
+        upstream["permissions"]["push"] = False
+        connect.return_value.getresponse.side_effect = [
+            Mock(status=200, **{"read.return_value": json.dumps(value).encode()})
+            for value in self.client.values.values()
+        ] + [Mock(status=404)]
+        with patch.dict(os.environ, GH_TOKEN="token-placeholder"), \
+                patch.object(checks, "ROOT", self.root), \
+                patch.object(sys, "argv", ["publish_preflight.py"]), \
+                patch.object(sys, "stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(checks.main(), 0)
+            report = json.loads(out.getvalue())
+        self.assertEqual(report["status"], "fork_creation_possible")
+        self.assertEqual(report["target"], "personal_fork")
+        self.assertIsNone(report["account_push_role"])
+        self.assertTrue(report["dev_matches"])
+        self.assertTrue(report["pull_requests_read"])
+        for key in ("fork_creation", "branch_write", "pull_request_write"):
+            self.assertEqual(report[key], "unverified")
+        self.assertNotIn("contributor", out.getvalue())
+        requests = connect.return_value.request.call_args_list
+        self.assertEqual([request.args[:3] for request in requests],
+                         [("GET", "/" + path, None)
+                          for path in [*self.client.values, "repos/contributor/hack-af"]])
+
+    def test_missing_fork_respects_visibility_policy_and_api_failures(self):
+        self.client = Reads(self.base, "contributor")
+        upstream = self.client.values[f"repos/{UPSTREAM}"]
+        self.assertEqual(self.report()["status"], "blocked")
+        upstream["allow_forking"] = True
+        self.assertEqual(self.report()["status"], "fork_creation_possible")
+        with patch.dict(upstream, visibility="public"):
+            self.assertEqual(self.report()["status"], "blocked")
+        upstream["private"] = False
+        self.assertEqual(self.report()["status"], "fork_creation_possible")
+        for value in (False, None, 1, "true"):
+            with patch.dict(upstream, allow_forking=value):
+                self.assertEqual(self.report()["status"], "blocked")
+        with patch.dict(upstream, visibility="internal"):
+            self.assertEqual(self.report()["status"], "blocked")
+        self.client.values["repos/contributor/hack-af"] = checks.publish.PublishError("HTTP 403.")
+        report = self.report()
+        self.assertEqual(report["status"], "blocked")
+        self.assertEqual(report["reason"], "fork_check_failed")
+        self.assertEqual(report["http_status"], 403)
+
+    def test_nonowner_validates_existing_fork_and_push_role(self):
         self.client = Reads(self.base, "contributor")
         upstream = self.client.values[f"repos/{UPSTREAM}"]
         upstream["permissions"]["push"] = False

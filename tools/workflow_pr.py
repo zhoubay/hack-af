@@ -47,8 +47,8 @@ def resolve(env):
     if not _valid_sha(env["GITHUB_SHA"]):
         raise ValueError("Expected an exact dev commit")
     number, tier = env["PR_NUMBER"], env["TIER"]
-    if not re.fullmatch(r"[1-9][0-9]{0,9}", number) or tier not in ("extended", "full"):
-        raise ValueError("Choose a positive PR number and either extended or full")
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", number) or tier not in SIZES:
+        raise ValueError("Choose a positive PR number and a public tier")
 
     repo = env["GITHUB_REPOSITORY"]
     # A null mergeable flag means GitHub is rebuilding the merge. An older
@@ -57,7 +57,7 @@ def resolve(env):
         if delay:
             time.sleep(delay)
         pr = _open_pr(repo, number)
-        if "mergeable" not in pr or pr["mergeable"] is not None:
+        if pr.get("mergeable") is True:
             break
     else:
         raise ValueError(f"GitHub is still computing the test merge for PR #{number}. Try again later.")

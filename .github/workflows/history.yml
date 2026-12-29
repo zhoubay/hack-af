@@ -1,4 +1,4 @@
-name: hack-af · Build development history
+name: hack-af · Build history and publish the leaderboard
 on:
   push:
     branches: [dev]
@@ -18,7 +18,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Rebuild committed history
-        run: make history
+        run: |
+          bin/hack-af attempts check --branch origin/dev
+          make history
       - name: Save leaderboard, timeline and data
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
@@ -27,7 +29,54 @@ jobs:
             build/history/history.html
             build/history/history.json
             build/history/history.md
+            build/history/contributors.html
+            build/history/contributors.json
             build/history/leaderboard.md
             build/history/leaderboard.json
           retention-days: 30
           if-no-files-found: error
+      # The history artifact includes private metadata. Stage only the public view.
+      - name: Render public standings
+        if: github.repository == 'zhoubay/hack-af'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/standings"
+          python3 -IB tools/leaderboard_page.py build/history/leaderboard.json --github > "$RUNNER_TEMP/standings/index.html"
+      - name: Upload the standalone page
+        if: github.repository == 'zhoubay/hack-af'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: ${{ runner.temp }}/standings
+
+  deploy:
+    needs: history
+    if: github.repository == 'zhoubay/hack-af' && github.ref == 'refs/heads/dev' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Skip superseded builds and reruns of old commits
+        id: tip
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq .object.sha)"
+          if [[ "$tip" == "$GITHUB_SHA" ]]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Skipped a superseded dev snapshot.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Deploy the leaderboard
+        if: steps.tip.outputs.current == 'true'
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

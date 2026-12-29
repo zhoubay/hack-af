@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 from tempfile import TemporaryDirectory
 from textwrap import dedent
@@ -31,8 +32,7 @@ def block(source, key):
 
 
 class ReleaseTests(unittest.TestCase):
-    def check_workflow(self, name, permissions, artifacts, checkouts):
-        source = workflow(name)
+    def check_workflow(self, source, permissions, artifacts, checkouts, extra_actions=()):
         self.assertEqual(len(re.findall(r"(?m)^ *permissions:", source)), 1)
         self.assertCountEqual(block(source, "permissions:").splitlines(), permissions)
         self.assertNotRegex(source, r"(?m)^ *pull_request_target:")
@@ -44,7 +44,7 @@ class ReleaseTests(unittest.TestCase):
                 action, _, pin = match[1].partition("@")
                 self.assertRegex(pin, r"^[0-9a-f]{40}$")
                 actions.setdefault(action, []).append(step)
-        self.assertEqual(set(actions), {"actions/checkout", "actions/upload-artifact"})
+        self.assertEqual(set(actions), {"actions/checkout", "actions/upload-artifact", *extra_actions})
         self.assertEqual(len(actions["actions/checkout"]), checkouts)
         for step in actions["actions/checkout"]:
             self.assertRegex(step, r"(?m)^ *persist-credentials: +false *$")
@@ -59,17 +59,51 @@ class ReleaseTests(unittest.TestCase):
         self.assertRegex(source, r"(?m)^MAIN \?= main$")
 
     def test_history_only_publishes_dev_reports(self):
-        reports = ["history.html", "history.json", "history.md", "leaderboard.json", "leaderboard.md"]
+        reports = ["history.html", "history.json", "history.md", "leaderboard.json", "leaderboard.md",
+                   "contributors.html", "contributors.json"]
         source, _, checkouts = self.check_workflow(
-            "history.yml", ["contents: read"], ["build/history/" + f for f in reports], 1)
+            workflow("history.yml").split("\n  deploy:")[0], ["contents: read"],
+            ["build/history/" + f for f in reports], 1, ["actions/upload-pages-artifact"])
+        self.assertIn("bin/hack-af attempts check --branch origin/dev", source)
         self.assertRegex(block(source, "push:"), r"(?m)^branches: *\[dev\] *$")
         self.assertRegex(block(source, "history:"), r"(?m)^if: +github\.ref *== *'refs/heads/dev' *$")
         self.assertRegex(checkouts[0], r"(?m)^ *fetch-depth: +0 *$")
         self.assertNotRegex(checkouts[0], r"(?m)^ *ref:")
+        self.assertIn('mkdir "$RUNNER_TEMP/standings"', source)
+        self.assertIn('GH_TOKEN: ${{ github.token }}', source)
+        self.assertIn('tools/leaderboard_page.py build/history/leaderboard.json --github > '
+                      '"$RUNNER_TEMP/standings/index.html"', source)
+        self.assertIn("path: ${{ runner.temp }}/standings", source)
+
+    def test_pages_deploys_only_the_current_protected_dev_without_checkout(self):
+        source = workflow("history.yml")
+        self.assertNotIn("pull_request", source)
+        deploy = block(source, "deploy:")
+        self.assertIn("needs: history", deploy)
+        self.assertIn("if: github.repository == 'zhoubay/hack-af' && github.ref == 'refs/heads/dev' "
+                      "&& github.ref_protected", deploy)
+        self.assertCountEqual(block(deploy, "permissions:").splitlines(),
+                              ["contents: read", "pages: write", "id-token: write"])
+        self.assertIn("name: github-pages", block(deploy, "environment:"))
+        self.assertIn("group: github-pages", block(deploy, "concurrency:"))
+        action, = re.findall(r"uses: (\S+)", deploy)
+        self.assertRegex(action, r"^actions/deploy-pages@[a-f0-9]{40}$")
+        self.assertIn("if: steps.tip.outputs.current == 'true'", deploy)
+        self.assertIn("repos/$GITHUB_REPOSITORY/git/ref/heads/dev", deploy)
+        script = block(deploy, "run: |")
+        for tip in ("current", "superseded"):
+            with self.subTest(tip=tip), TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                out.touch()
+                subprocess.run(["bash", "-e"], check=True, text=True,
+                               input='gh() { echo "$TIP"; }\n' + script,
+                               env={"TIP": tip, "GITHUB_SHA": "current", "GITHUB_OUTPUT": str(out),
+                                    "GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary")})
+                self.assertEqual(out.read_text().strip(), "current=true" if tip == "current" else "")
 
     def test_milestone_freezes_only_the_requested_main_without_hub_access(self):
         source, _, checkouts = self.check_workflow(
-            "milestone.yml", ["contents: read"],
+            workflow("milestone.yml"), ["contents: read"],
             ["build/milestone/submission.zip", "build/milestone/receipt.json"], 1)
         self.assertEqual(block(source, "on:").strip(), "workflow_dispatch:")
         self.assertIn("if: github.ref == 'refs/heads/main'", block(source, "freeze:"))
@@ -80,7 +114,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_comparison_keeps_pr_separate_from_trusted_tools(self):
         source, steps, checkouts = self.check_workflow(
-            "compare.yml", ["contents: read", "pull-requests: read"],
+            workflow("compare.yml"), ["contents: read", "pull-requests: read"],
             ["trusted/build/pr/comparison.json", "trusted/build/pr/comparison.md"], 2)
         self.assertRegex(source, r"(?m)^ *BASE: +\$\{\{ *github\.event\.pull_request\.base\.sha"
                                  r" *\|\| *github\.sha *\}\} *$")
@@ -99,6 +133,73 @@ class ReleaseTests(unittest.TestCase):
                 self.assertNotRegex(step, r"\b(?:cd|source|bash|sh|make +-C) +(?:\.\./)?proposed\b")
         self.assertIn("make images", source)
         self.assertIn("tools/compare.py --repo ../proposed", source)
+
+    def test_required_comparison_rejects_failed_or_skipped_merge_tests(self):
+        source = workflow("compare.yml")
+        self.assertEqual(block(source, "merge_tests:").splitlines(), [
+            "if: github.event_name == 'pull_request'",
+            "uses: ./.github/workflows/merge-tests.yml",
+        ])
+        job = block(source, "compare:")
+        self.assertIn("needs: merge_tests", job)
+        self.assertIn("!cancelled()", job)
+        guard = "if: github.event_name == 'pull_request' && needs.merge_tests.result != 'success'"
+        self.assertLess(job.index(guard), job.index("mode=maintenance"))
+        self.assertIn("exit 1", job.split(guard)[1].split("- name:")[0])
+
+    def test_isolated_merge_uses_base_runner_and_propagates_both_failures(self):
+        source = workflow("merge-tests.yml")
+        self.assertEqual(block(source, "permissions:"), "contents: read")
+        self.assertIn("on: workflow_call", source)
+        self.assertIn("ref: ${{ github.sha }}", source)
+        self.assertIn("persist-credentials: false", source)
+        self.assertIn('git -C proposed archive "$BASE:benchmark/runner"', source)
+        self.assertNotRegex(source, r"secrets\.|github\.token|docker\.sock|continue-on-error")
+        build, run = (dedent(part.split("\n      - name:")[0])
+                      for part in source.split("        run: |\n")[1:])
+        subprocess.run(["bash", "-n"], input=build, text=True, check=True)
+        # Exercise the actual shell with a stand-in for the Docker CLI.
+        for failure, count in (("none", 2), ("offline", 1), ("predictor", 2)):
+            with self.subTest(failure=failure):
+                fake = '''
+docker() {
+    echo "docker $*"
+    if [[ "$*" == *"make kit check test"* ]]; then
+        [[ $FAIL != offline ]]
+    else
+        [[ $FAIL != predictor ]]
+    fi
+}
+'''
+                result = subprocess.run(["bash"], input=fake + run, text=True, capture_output=True,
+                                        env={"GITHUB_WORKSPACE": "/work", "FAIL": failure})
+                self.assertEqual(result.returncode == 0, failure == "none", result.stderr)
+                calls = [line for line in result.stdout.splitlines() if line.startswith("docker ")]
+                self.assertEqual(len(calls), count)
+                for call in calls:
+                    for option in ("--network none", "--read-only", "--cap-drop ALL",
+                                   "no-new-privileges", "--user 65534:65534",
+                                   "src=/work/proposed,dst=/repo,readonly"):
+                        self.assertIn(option, call)
+                self.assertIn("make kit check test", calls[0])
+                if count == 2:
+                    self.assertIn("--entrypoint python hack-af-runner:merge-tests", calls[1])
+                    self.assertIn("tools/predictor_tests.py", calls[1])
+
+    def test_predictor_suite_rejects_empty_skipped_and_failing_runs(self):
+        with TemporaryDirectory() as tmp:
+            tests = Path(tmp) / "tests"
+            tests.mkdir()
+            (tests / "test_offline.py").write_text("raise RuntimeError('wrong suite')")
+            for body in (None, "self.skipTest('missing')", "self.fail()", "pass"):
+                with self.subTest(body=body):
+                    if body:
+                        (tests / "test_predictor_fixture.py").write_text(
+                            "import unittest\nclass Check(unittest.TestCase):\n"
+                            f"    def test_it(self): {body}\n")
+                    result = subprocess.run([sys.executable, "-IB", ROOT / "tools/predictor_tests.py"],
+                                            cwd=tmp, capture_output=True, text=True)
+                    self.assertEqual(result.returncode == 0, body == "pass", result.stderr)
 
     def test_runner_context_excludes_unrelated_files(self):
         # Exercise the actual make recipe with inert file contents. Only the

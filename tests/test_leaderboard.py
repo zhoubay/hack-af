@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import Mock, patch
 
-from tools import evidence, history, leaderboard, tiers, timeline
+from tools import evidence, history, leaderboard, leaderboard_page, leaderboard_profiles, tiers, timeline
 
 
 class LeaderboardTests(unittest.TestCase):
@@ -107,6 +108,86 @@ class LeaderboardTests(unittest.TestCase):
         self.assertIn("Unranked", md)
         self.assertIn("11/12", md)
         self.assertIn("No eligible score", md)
+
+    def test_public_page_preserves_standings_without_private_history(self):
+        self.measure(self.revision("private-author"), .25)
+        self.measure(self.revision(), .5)
+        self.measure(self.revision(), .5)
+        self.measure(self.revision(), .75, failures=1)
+        self.measure(self.revision(), .9, image="b")
+        board = leaderboard.build(self.history)
+        page = leaderboard_page.render(board)
+        self.assertEqual(page.count('<th scope="row">#1</th>'), 3)
+        self.assertIn('<th scope="row">#3</th>', page)
+        self.assertIn('<th scope="row">Unranked</th>', page)
+        self.assertIn("11 / 12", page)
+        self.assertEqual(page.count("<table>"), 2)
+        self.assertIn("No results registered for the 100-case tier", page)
+        self.assertIn("Awaiting a valid result", page)
+        self.assertIn('<a href="https://github.com/zhoubay/hack-af/pull/42">#42</a>', page)
+        for private in ("private-author", "Fixture", "sha256:", "c" * 64, "f" * 64,
+                        "b" * 40, board["tip"], "history.html", "contributors.html"):
+            self.assertNotIn(private, page)
+
+    def test_links_use_exact_revision_and_public_accounts_across_tiers(self):
+        row = self.revision("unpublished")
+        row["prs"] = [42, 7, 42, 0, -1, True, '3" onclick="bad']
+        self.measure(row, .5)
+        self.measure(row, .75, tier="extended")
+        other = self.revision("unpublished")
+        other["prs"] = []
+        self.measure(other, .6)
+        author = {"login": "ada-dev", "name": "Ada & <Team>"}
+        nodes = [{"user": u} for u in (
+            author, dict(author, login="ADA-dev"), None, {"login": "bob", "name": None},
+            {"login": "cat", "name": "private@example.org"}, {"login": "../bad", "name": "bad"})]
+        board = leaderboard.build(self.history)
+        with patch.object(leaderboard_profiles, "_sources", side_effect=lambda oid: [oid]), \
+                patch.object(leaderboard_profiles.improve_publish, "GitHub") as github:
+            api = github.return_value.api
+            api.return_value = {"data": {"repository": {
+                "c0": {"oid": row["commit"], "authors": {"nodes": nodes}},
+                "c1": {"oid": other["commit"], "authors": {"nodes": None}}}}}
+            page = leaderboard_page.render(board, github=True)
+        api.assert_called_once()
+        path, payload = api.call_args.args
+        self.assertEqual(path, "graphql")
+        self.assertEqual(payload["query"].count(row["commit"]), 1)
+        self.assertNotIn("email", payload["query"])
+        self.assertEqual(page.count('href="https://github.com/ada-dev"'), 2)
+        self.assertEqual(page.count('>Ada &amp; &lt;Team&gt;</a>'), 2)
+        self.assertEqual(page.count('>@bob</a>'), 2)
+        self.assertEqual(page.count('>@cat</a>'), 2)
+        for number in (42, 7):
+            self.assertEqual(page.count(f'href="https://github.com/zhoubay/hack-af/pull/{number}"'), 2)
+        for text in ("unpublished", "ADA-dev", "private@example", "../bad", "onclick", "/pull/0", "/pull/-"):
+            self.assertNotIn(text, page)
+        self.assertIn('<td class="people">—</td><td class="prs">—</td>', page)
+
+    def test_sources_exclude_merge_and_prior_history(self):
+        oid, parent, side = "1" * 40, "2" * 40, "3" * 40
+        with patch.object(leaderboard_profiles, "revisions") as git:
+            git.parents.return_value = [parent, side]
+            git._git.return_value = (side + "\n").encode()
+            self.assertEqual(leaderboard_profiles._sources(oid), [side])
+            git._git.assert_called_once_with(leaderboard_profiles.ROOT, "rev-list", "--no-merges",
+                                             "--reverse", oid, "^" + parent)
+            git.parents.return_value = [parent]
+            self.assertEqual(leaderboard_profiles._sources(oid), [oid])
+            with self.assertRaises(ValueError):
+                leaderboard_profiles._sources("--all")
+
+    def test_partial_github_failure_keeps_known_profiles(self):
+        commits = [f"{i:040x}" for i in range(26)]
+        account = {"login": "one", "name": "One"}
+        client = Mock()
+        client.api.side_effect = [
+            {"data": {"repository": {
+                "c0": {"oid": commits[0], "authors": {"nodes": [{"user": account}]}},
+                "c1": {"oid": commits[0], "authors": {"nodes": [{"user": account}]}}}}},
+            leaderboard_profiles.improve_publish.PublishError("network failure")]
+        with patch("sys.stderr"):
+            self.assertEqual(leaderboard_profiles._accounts(client, commits), {commits[0]: [account]})
 
     def test_export_is_repeatable_and_protects_the_markdown_table(self):
         self.measure(self.revision("| @user <img> [link](a)"), .5)

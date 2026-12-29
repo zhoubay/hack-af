@@ -89,8 +89,14 @@ def inspect(repo, *, main=dev_branch.DEFAULT, base=None, client=None):
             fork = f"{login}/{name}"
             target = client.api("repos/" + fork, missing=True)
             if target is None:
+                # A 404 can also mean a hidden fork. Only authorize a read-only
+                # preflight here. Creation and permission checks happen later.
+                visibility = "private" if upstream["private"] else "public"
+                policy = upstream.get("allow_forking", not upstream["private"])
                 if upstream.get("allow_forking") is False:
                     result["fork_creation"] = "disabled"
+                elif policy is True and upstream.get("visibility", visibility) == visibility:
+                    return dict(result, status="fork_creation_possible")
                 return stop("fork_missing_or_inaccessible")
             if not _repository(target, fork) or target["private"] is not upstream["private"]:
                 return stop("fork_mismatch_or_inactive")
@@ -124,7 +130,7 @@ def main():
     args = parser.parse_args()
     report = inspect(ROOT, main=args.branch, base=args.base)
     print(json.dumps(report, indent=2))
-    return 0 if report["status"] == "read_checks_passed" else 1
+    return 0 if report["status"] in ("read_checks_passed", "fork_creation_possible") else 1
 
 
 if __name__ == "__main__":

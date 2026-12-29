@@ -12,7 +12,6 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "benchmark"), str(ROOT)]
 from evaluator import package
-from evaluator.cases import digest
 from tools import lineage, revisions, rules
 
 
@@ -55,11 +54,11 @@ def export(repo: Path, revision: str, out: Path, main: str = "main") -> dict:
     with TemporaryDirectory(dir=out.parent, prefix=".milestone-") as folder:
         source = Path(folder) / "snapshot"
         revisions.snapshot(repo, oid, source)
-        rules.validate(source)
+        revisions.catalog(repo, oid, source)
         bundle = Path(folder) / "handoff"
         packed = package.pack(source / "submission", bundle / "submission.zip")
         receipt = {"format": 1, "commit": oid,
-                   "catalog_sha256": digest(source / "rules/catalog.json"), **packed}
+                   "catalog_sha256": rules.catalog_digest(source), **packed}
         (bundle / "receipt.json").write_text(
             json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         bundle.rename(out)

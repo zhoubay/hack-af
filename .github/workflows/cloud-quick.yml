@@ -1,0 +1,68 @@
+name: hack-af · Sponsored quick comparison
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  quick:
+    if: >-
+      github.repository == 'zhoubay/hack-af' && github.ref == 'refs/heads/dev' &&
+      github.ref_protected && github.run_attempt == '1' &&
+      !github.event.issue.pull_request && github.event.sender.type == 'User' &&
+      vars.HACK_AF_QUICK_PAUSED != 'true' && github.event.issue.number == 32 &&
+      startsWith(github.event.comment.body, '/hack-af quick ')
+    # Serialize the quota check and reservation across all accounts.
+    concurrency:
+      group: hack-af-sponsored-quick
+      queue: max
+    runs-on: ubuntu-24.04
+    environment: harbor-private
+    timeout-minutes: 50
+    env:
+      QUICK_ISSUE: '32'
+      QUICK_USERS: ${{ vars.HACK_AF_QUICK_USERS }}
+      HARBOR_TELEMETRY: '0'
+      LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+    steps:
+      - name: Check out only the trusted default branch
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify the request and stage the frozen submission as data
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          make kit
+          python3 -IB tools/cloud_workflow.py prepare
+      - name: Install the project Harbor client
+        if: steps.prepare.outputs.ready == 'true'
+        timeout-minutes: 7
+        run: |
+          python3 -IB -m venv "$RUNNER_TEMP/quick-venv"
+          "$RUNNER_TEMP/quick-venv/bin/python" -IB -m pip install 'harbor==0.31.0' 'harbor-framework-client==0.11.0'
+      - name: Recheck both branches and reserve a sponsored slot
+        id: reserve
+        if: steps.prepare.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB tools/cloud_workflow.py reserve
+      - name: Run one private model-free trial with a separate verifier
+        if: steps.reserve.outputs.ready == 'true'
+        timeout-minutes: 35
+        env:
+          HARBOR_API_KEY: ${{ secrets.HARBOR_API_KEY }}
+        run: |
+          test -n "$HARBOR_API_KEY"
+          "$RUNNER_TEMP/quick-venv/bin/python" -IB tools/cloud_workflow.py launch
+      - name: Return only the advisory score or a fixed failure message
+        if: ${{ !cancelled() && steps.prepare.outcome != 'skipped' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB tools/cloud_workflow.py reply

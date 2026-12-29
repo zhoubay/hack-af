@@ -95,7 +95,7 @@ def extend(origin, axes, codes):
 
 
 def candidates(s, labels, rng, retry):
-    """Vary coil torsions freely and regular runs conservatively."""
+    """Include short helical turns among the independent coil draws."""
     count = 48
     ids = np.empty((count,len(s)), dtype=int)
     for i, (aa, label) in enumerate(zip(s, labels)):
@@ -113,6 +113,15 @@ def candidates(s, labels, rng, retry):
     if retry:
         width = min(3,len(s))
         ids[:,:width] = rng.integers(len(STATES), size=(count,width))
+    else:
+        # A coil block has at most four overlapping four-site windows.
+        # Assign separate rows so each proposal commits to only one turn.
+        row = 0
+        copies = 1 if len(s) == 4 else 6
+        for i in range(len(s) - 3):
+            if labels[i:i+4] == 'CCCC' and all(aa not in 'GP' for aa in s[i:i+4]):
+                ids[row:row+copies, i:i+4] = 0
+                row += copies
     return ids
 
 
@@ -130,7 +139,12 @@ def rank(old, options, buried):
     ca = old[:,1,:]
     center = ca.mean(axis=0) if m else np.zeros(3)
     radius2 = np.sum((x-center)**2,axis=2)
-    score = (radius2 * buried).sum(axis=1) * 0.012
+    # With no prefix, measure compactness about each block's own centroid.
+    # Keep the original tip radius for the separate continuation penalty.
+    compact2 = radius2
+    if not m:
+        compact2 = np.sum((x - x.mean(axis=1, keepdims=True))**2, axis=2)
+    score = (compact2 * buried).sum(axis=1) * 0.012
     # Place a modest penalty on burying the end needed for future growth.
     score += 0.1*np.maximum(0, 1.7*(m+w)**(1/3) - np.sqrt(radius2[:,-1]))**2
     if m:

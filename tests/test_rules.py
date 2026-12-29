@@ -6,7 +6,7 @@ import shutil
 import tempfile
 import unittest
 
-from tools.rules import diff, validate
+from tools.rules import catalog_digest, catalog_status, diff, validate
 
 
 class CatalogTests(unittest.TestCase):
@@ -44,7 +44,44 @@ class CatalogTests(unittest.TestCase):
             validate(self.root)
 
     def test_checked_in_catalog(self):
-        self.assertTrue(validate(Path(__file__).resolve().parents[1]))
+        root = Path(__file__).resolve().parents[1]
+        index = validate(root, allow_stale=True)
+        self.assertIsInstance(index, dict)
+
+    def test_without_catalog_even_when_the_rules_directory_is_missing(self):
+        self.file.unlink()
+        self.file.parent.rmdir()
+        self.assertIsNone(catalog_digest(self.root))
+        self.assertEqual(validate(self.root), {})
+        self.assertEqual(diff(self.base, self.root), {"added": [], "modified": [], "removed": []})
+        self.assertEqual(diff(self.root, self.base), {"added": [], "modified": [], "removed": []})
+        (self.sub / "data.json").write_text('{"dup": 1, "dup": 2}')
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON"):
+            validate(self.root)
+
+    def test_only_identical_catalog_can_be_outdated(self):
+        (self.sub / "predict.py").write_text("from other import solve\n")
+        (self.sub / "other.py").write_text("def solve(): return 0\n")
+        (self.sub / "data.json").unlink()
+        index = validate(self.root, allow_stale=True)
+        self.assertEqual(catalog_status(catalog_digest(self.root), index), "stale")
+        self.assertFalse(any(diff(self.base, self.root).values()))
+        self.first["name"] = "edited"
+        self.save()
+        with self.assertRaisesRegex(ValueError, "missing symbol"):
+            diff(self.base, self.root)
+        self.first["depends_on"] = ["R999"]
+        self.save()
+        with self.assertRaisesRegex(ValueError, "missing dependency"):
+            validate(self.root, allow_stale=True)
+
+    def test_unregistered_json_does_not_require_new_rule_ids(self):
+        (self.sub / "extra.json").write_text('{"weight": 1}')
+        self.assertFalse(any(diff(self.base, self.root).values()))
+        self.first["name"] = "edited"
+        self.save()
+        with self.assertRaisesRegex(ValueError, "Undocumented JSON"):
+            diff(self.base, self.root)
 
     def test_no_import_and_comment_only_change(self):
         src = self.sub / "predict.py"

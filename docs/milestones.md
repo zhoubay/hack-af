@@ -46,7 +46,7 @@ that exact version.
 `upstream/main` uses its last fetched value. The selected commit must be
 on the branch's first-parent path. For a merged PR, choose its integration
 commit. A PR head reached through the second parent is ineligible. The
-exporter reads committed Git objects, validates the catalog and applies
+exporter reads committed Git objects, inspects optional annotations and applies
 the static submission checks without running the selected code. Local
 edits are excluded.
 
@@ -79,8 +79,9 @@ cmp incoming/receipt.json build/rebuilt/receipt.json
 cmp incoming/submission.zip build/rebuilt/submission.zip
 ```
 
-Stop if either file differs. The catalog digest identifies the rule
-registry separately from the ZIP. Two revisions can legitimately have
+Stop if either file differs. The catalog digest is `null` when absent and
+binds the exact index bytes when present, including stale inherited annotations.
+Check the predictor and `RULES.md` in the ZIP. Two revisions can legitimately have
 identical predictions and ZIP bytes while documenting different limits.
 Honor the [license and third-party notices](../NOTICE.md) for any separate
 distribution of material.
@@ -94,6 +95,7 @@ distribution of material.
 团队先选定正式参赛的发布版本。使用可信的完整克隆，获取上游最新的 `main`，
 按上方命令指定完整提交号或本地标签。请使用本仓库 `dev` 合入 `main` 后的发布合并提交。
 导出只读取 Git 中的文件，不会执行选手程序。输出目录必须是新目录。
+规则索引可选。未附索引时 `catalog_sha256` 为 `null`。白盒审查仍需核对代码和 `RULES.md`。
 
 把 `submission.zip` 和 `receipt.json` 通过主办方指定的私有渠道一并提交。
 回执用于核对版本和内容，主办方仍要从可信上游独立重建、验收并登记。

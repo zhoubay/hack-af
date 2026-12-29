@@ -1,0 +1,50 @@
+name: hack-af · Test the proposed merge
+on: workflow_call
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out the PR test merge and both parents
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          path: proposed
+          persist-credentials: false
+      - name: Build the NumPy runner from the base only
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C proposed rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C proposed show -s --format=%P HEAD)" = "$BASE $HEAD_SHA"
+          git -C proposed archive "$BASE:benchmark/runner" Dockerfile entrypoint.py requirements.txt |
+            docker build --platform linux/amd64 -t hack-af-runner:merge-tests -
+      - name: Run offline checks and predictor regressions in separate containers
+        run: |
+          set -euo pipefail
+          # Tests create throwaway Git repositories and executable fixtures in /tmp.
+          sandbox=(
+            --rm --init --network none --read-only --cap-drop ALL
+            --security-opt no-new-privileges --user 65534:65534
+            --pids-limit 256 --cpus 2 --memory 2g
+            --tmpfs /tmp:rw,exec,nosuid,nodev,size=1g,mode=1777 --env HOME=/tmp
+            --mount "type=bind,src=$GITHUB_WORKSPACE/proposed,dst=/repo,readonly" --workdir /repo
+          )
+          # Treat container output as text, including GitHub workflow commands.
+          token=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$token"
+          trap 'printf "\n::%s::\n" "$token"' EXIT
+          docker run "${sandbox[@]}" \
+            python:3.12-bookworm@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3 \
+            make kit check test
+          docker run "${sandbox[@]}" \
+            --entrypoint python hack-af-runner:merge-tests \
+            -IB tools/predictor_tests.py

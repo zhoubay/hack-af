@@ -1,4 +1,4 @@
-"""Optional local Harbor agent. The controller can only read the task, run in /app and finish."""
+"""Local Harbor control over a private socket. All commands run inside the task."""
 from __future__ import annotations
 
 import asyncio
@@ -43,19 +43,32 @@ class LocalSessionAgent(BaseAgent):
         finished = asyncio.Event()
         lock = asyncio.Lock()
         executed = False
+        packing = False
+        packaged = None
 
         async def perform(req):
-            nonlocal executed
+            nonlocal executed, packing, packaged
             if finished.is_set() or not isinstance(req, dict):
                 raise ValueError
             if req == {"op": "task"}:
                 return {"code": 0, "stdout": _clip(instruction, 40000)}
-            if req == {"op": "finish"} and executed:
+            # Low-level clients may still package manually via exec. A client that
+            # uses pack must get a successful result before it can close.
+            if req == {"op": "finish"} and executed and (not packing or packaged is not None):
                 return {"code": 0, "stdout": "Submission closed. No further changes."}
-            command = req.get("command")
-            if (req.keys() != {"op", "command"} or req["op"] != "exec"
-                    or not isinstance(command, str) or not command.strip() or "\0" in command):
-                raise ValueError
+            if req == {"op": "pack"}:
+                if packaged is not None:
+                    return packaged
+                packing = True
+                # Keep the script directory on sys.path for finish.py's sibling imports.
+                command = "python -EsB /opt/af/finish.py"
+            else:
+                command = req.get("command")
+                if (req.keys() != {"op", "command"} or req["op"] != "exec"
+                        or not isinstance(command, str) or not command.strip() or "\0" in command):
+                    raise ValueError
+                if packaged is not None:
+                    return {"code": 1, "stderr": "Already packaged. Retry finish only."}
             try:
                 result = await environment.exec(command=command, cwd="/app", timeout_sec=240)
             except Exception:
@@ -63,8 +76,13 @@ class LocalSessionAgent(BaseAgent):
                 return {"code": 2, "stderr": "Harbor could not complete the command."}
             executed = True
             code = result.return_code
-            return {"code": code if type(code) is int and 0 <= code <= 255 else 1,
-                    "stdout": _clip(result.stdout, 40000), "stderr": _clip(result.stderr, 8000)}
+            reply = {"code": code if type(code) is int and 0 <= code <= 255 else 1,
+                     "stdout": _clip(result.stdout, 40000), "stderr": _clip(result.stderr, 8000)}
+            if req["op"] == "pack" and reply["code"] == 0:
+                # Under the same lock and before replying. Reconnecting clients
+                # must never run finish.py again on a populated proposal.
+                packaged = reply
+            return reply
 
         async def handle(reader, writer):
             try:
