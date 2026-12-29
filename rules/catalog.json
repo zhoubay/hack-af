@@ -5,9 +5,9 @@
       "id": "R001",
       "name": "Choose local labels and contiguous segments",
       "when": "Assign H, E or C labels before placing the backbone.",
-      "basis": "Phase 2 pilot, RULES.md sections Development statistics and Secondary structure. The local frequency ratios use pooled counts. Smoothing, run lengths and transition penalties are hand-set.",
-      "limits": "A local window cannot resolve distant contacts. The public development examples may overlap the sample used for the counts.",
-      "code": {"predict.py": ["AA", "secondary"]},
+      "basis": "Phase 2 pilot and composition-adjusted segment bonus, RULES.md sections Development statistics and Secondary structure. Local ratios use pooled counts. The decoder adds a capped bonus for periodic nonpolar patterns relative to a uniform shuffle.",
+      "limits": "A local window cannot resolve distant contacts. Chance periodicity can shift boundaries. The public development examples may overlap the sample used for the counts.",
+      "code": {"predict.py": ["AA", "secondary", "face_bonus", "decode"]},
       "depends_on": [],
       "tables": [
         {

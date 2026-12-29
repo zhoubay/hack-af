@@ -43,6 +43,32 @@ above 15 for H or 5 for E. Allowed lengths are 6 to 25 and 3 to 8 respectively.
 These are my heuristics to suppress isolated calls and prefer continuous helices
 and shorter strands when there is weak or overlapping evidence.
 
+The decoder adds a bounded bonus for a pattern that could expose a nonpolar
+face. Local scores are sums of single-site terms. Permuting sites can change
+the alignment of nonpolar residues along a segment even at fixed composition.
+Use the same nonpolar set AILMFVWYC as the packing score. For a candidate
+of length L let k be the number of nonpolar sites. Require at least two
+sites of each kind. Use 100 degrees per position for H (an idealized 3.6
+sites per turn) and 180 for E (alternating sides).
+
+Center the L unit complex directions by subtracting their mean to account
+for incomplete turns. Let S be the sum of their squared magnitudes and P
+the squared magnitude of their sum over nonpolar sites. Under a uniform
+shuffle of the k marks, a site is marked with probability k/L and two
+distinct sites with probability k(k-1)/(L(L-1)). The centered directions
+sum to zero, so the off-diagonal inner products sum to -S. Thus expected
+power B = S k(L-k)/(L(L-1)). Add 0.225 times clip(P/B - 2, 0, 2) to the
+segment score. The hand-set threshold asks for twice the shuffle mean,
+and the cap of 0.45 refunds at most a quarter of the segment start cost.
+
+The hypothesis is that a periodic pattern can resolve marginal segment
+choices. Chance patterns across overlapping windows can also shift correct
+boundaries. This rule cannot determine burial or register between strands.
+Setting the bonus to zero recovers the prior decoder. Synthetic tests hold
+local evidence and composition fixed while rearranging the marks. OpenAI
+Codex (GPT-6) proposed this rule and wrote its implementation and tests
+for a requested independent cloud experiment. No new data or fitting was used.
+
 ## Geometry and search
 
 rotation(), residue() and extend() advance the N-CA bond frame by ordinary

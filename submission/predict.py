@@ -27,6 +27,31 @@ def secondary(sequence):
     # representation of turns and short interruptions in a long helix.
     h = np.convolve(odds[0], [0.12, 0.2, 0.36, 0.2, 0.12], 'same')
     e = np.convolve(odds[1], [0.2, 0.6, 0.2], 'same')
+    return decode(sequence, h, e)
+
+
+def face_bonus(nonpolar, lo, hi, step):
+    """Reward an unusually one-sided nonpolar pattern at a fixed angular step."""
+    n = len(nonpolar)
+    bonus = np.zeros((hi + 1, n + 1))
+    counts = np.r_[0, nonpolar.cumsum()]
+    phase = np.exp(1j * np.deg2rad(step) * np.arange(hi))
+    for size in range(lo, min(n, hi) + 1):
+        k = counts[size:] - counts[:-size]
+        mixed = (k >= 2) & (size - k >= 2)
+        # Centering cancels any imbalance caused by an incomplete turn.
+        kernel = phase[:size] - phase[:size].mean()
+        power = np.abs(np.correlate(nonpolar, kernel, 'valid'))**2
+        # Expected power under a uniform shuffle of the same k marked sites.
+        expected = k * (size - k) * np.vdot(kernel, kernel).real / (size * (size - 1))
+        ratio = np.divide(power, expected, out=np.zeros_like(power), where=mixed)
+        bonus[size, size:] = 0.225 * np.clip(ratio - 2, 0, 2)
+    return bonus
+
+
+def decode(sequence, h, e):
+    """Choose disjoint regular segments using local and whole-segment evidence."""
+    n = len(sequence)
     # Semi-Markov segmentation. A coil has zero cost. Each regular segment
     # pays a start penalty and a small cost for very long runs.
     energy = np.zeros(n+1)
@@ -35,6 +60,9 @@ def secondary(sequence):
         ('H', h-0.02-0.25*np.maximum(e,0), 6, 25, 1.8, 15),
         ('E', e-0.15-0.32*np.maximum(h,0), 3, 8, 1.8, 5),
     ]
+    nonpolar = np.array([aa in 'AILMFVWYC' for aa in sequence], dtype=float)
+    bonus = {label: face_bonus(nonpolar, lo, hi, 100 if label == 'H' else 180)
+             for label, _, lo, hi, _, _ in regular}
     for stop in range(1,n+1):
         best = (energy[stop-1], stop-1, 'C')
         for label, local, lo, hi, penalty, typical in regular:
@@ -44,6 +72,7 @@ def secondary(sequence):
                 total += local[start]
                 if size >= lo:
                     value = energy[max(0,start-2)] + total - penalty - 0.07*max(0,size-typical)**2
+                    value += bonus[label][size, stop]
                     if value > best[0]:
                         best = (value, start, label)
         energy[stop] = best[0]
