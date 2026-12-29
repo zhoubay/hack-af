@@ -69,6 +69,17 @@ class ImprovementTaskTests(unittest.TestCase):
         self.assertEqual(receipt["base_commit"], self.base)
         self.assertEqual(receipt["reserved_tests"], ["tests/test_unsafe.py"])
         self.assertEqual(receipt["limit"], 12)
+        history = self.env / "history.json"
+        self.assertEqual(receipt["history_sha256"], hashlib.sha256(history.read_bytes()).hexdigest())
+        self.assertEqual(json.loads(history.read_text())["base_commit"], self.base)
+        view = [sys.executable, "-IB", str(self.env / "history.py")]
+        self.assertEqual(json.loads(subprocess.check_output(view))["versions"][0]["commit"], self.base)
+        filtered = json.loads(subprocess.check_output(view + ["--rule", "R001"]))
+        self.assertIsNone(filtered["changes"][0]["change"]["before"])
+        self.assertEqual(json.loads(subprocess.check_output(view + ["--experiments"]))["experiments"], [])
+        self.assertIn("COPY history.py history.json /opt/af/", (self.env / "Dockerfile").read_text())
+        self.assertIn("!history.json", (self.env / ".dockerignore").read_text())
+        self.assertIn("!history.py", (self.env / ".dockerignore").read_text())
         self.assertEqual((self.env / "base/submission/predict.py").read_bytes(), original)
         self.assertEqual(set(self.inventory(self.env / "base")), {
             "submission/predict.py", "submission/RULES.md", "rules/catalog.json", "rules/README.md"})
@@ -93,6 +104,10 @@ class ImprovementTaskTests(unittest.TestCase):
                "--repo", str(self.repo), "--base", self.base, "--out", str(second)]
         self.assertEqual(json.loads(subprocess.check_output(cli, cwd=self.root)), receipt)
         self.assertEqual(self.inventory(self.task), self.inventory(second))
+        history.write_bytes(history.read_bytes() + b" ")
+        changed = subprocess.run(view, capture_output=True, text=True)
+        self.assertNotEqual(changed.returncode, 0)
+        self.assertIn("History differs", changed.stderr)
 
     def test_reject_ambiguous_stale_or_moved_branch(self):
         self.source.write_text("X = 2\n")

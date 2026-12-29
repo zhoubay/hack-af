@@ -18,7 +18,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Rebuild committed history
-        run: make history
+        run: |
+          bin/hack-af attempts check --branch origin/dev
+          make history
       - name: Save leaderboard, timeline and data
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
@@ -27,6 +29,8 @@ jobs:
             build/history/history.html
             build/history/history.json
             build/history/history.md
+            build/history/contributors.html
+            build/history/contributors.json
             build/history/leaderboard.md
             build/history/leaderboard.json
           retention-days: 30

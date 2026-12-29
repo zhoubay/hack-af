@@ -2,10 +2,20 @@
 
 [中文指南](improve.zh-CN.md)
 
+For a read-only contribution, follow the [browser guide](browser.md). A
+trusted local checkout can also suggest a level with
+`bin/hack-af contribute plan --level auto --budget 30m`. Submit a static
+review as a comment on the matching Issue for a standard submission round.
+Use the steps below for an actual trial.
+
 Each trial starts from a fixed `dev` commit. An agent tries one interpretable change,
 records its experiments and hands back a candidate. A separate verifier and
 the community evaluator each rerun both versions. Maintainers decide what
 to merge. The next contributor starts from the integrated result.
+
+Already have a trial UUID? [Import the trial, inspect earlier experiments and find its PR](trials.md).
+
+Already set up? [Use the current session shortcut](#current-session-shortcut).
 
 ## 1. Choose a baseline
 
@@ -49,14 +59,23 @@ the selected branch has moved. Use `--branch dev` for a local branch.
 read `main` for historical reproduction. PR preflight and publication require
 a `dev` baseline.
 
-The [Harbor Hub task](https://hub.harborframework.com/tasks/zhoubay/hack-af-improve)
-at revision `@1` captures commit `7e23f76`. It stays fixed when GitHub changes.
-After `dev` advances, generate a new snapshot as above for current proposals.
+Each [Harbor Hub task](https://hub.harborframework.com/tasks/zhoubay/hack-af-improve)
+revision is fixed. For example, `@1` replays `7e23f76`. Use the tag for your
+fetched `dev` commit to avoid starting a paid trial from a stale baseline.
+
+```bash
+base=$(git rev-parse "$branch") &&
+harbor run --task "zhoubay/hack-af-improve@0.1.0-g$base" --agent oracle --dry-run --skip-credential-checks
+```
+
+If that tag is missing or inaccessible, build locally as above.
+[Maintainer instructions](hub-sync.md) describe automatic publication and recovery.
 
 The trusted CLI checkout supplies task code and the checksum-verified kit.
 The selected commit supplies the predictor, catalog, selected documentation
-and reserved test names. Uncommitted rule edits and Git history stay out of
-the snapshot.
+and reserved test names. The snapshot includes filtered first-parent history
+and reviewed experiments. It excludes uncommitted edits, raw Git history
+and contributor identities.
 
 ## 2. Check the trial environment
 
@@ -82,10 +101,52 @@ submits the unchanged program. Expect 12 valid pairs, all tied and zero
 reward. If results differ, inspect the trial logs before spending model
 credits.
 
-The check does not test bind mounts. A remote Docker daemon must see the
+The check does not test bind mounts or network isolation. If Harbor reports
+`network_mode='no-network' is not supported`, check access to Harbor's network
+probe image and kernel support on the Docker engine. Keep the isolation
+policy in place. A remote Docker daemon must see the
 checkout, output and temporary directories at identical absolute paths.
 
-## 3. Choose an agent
+## Current session shortcut
+
+Once steps 1 and 2 are complete, give your agent a [single prompt](../README.md#ask-your-current-agent-to-contribute).
+It can read [SKILL.md](../SKILL.md) directly. The controller uses the
+same Linux user for the whole round and keeps the local process running
+between commands. No second terminal or paid model API is needed.
+
+```bash
+bin/hack-af brief
+bin/hack-af contribute plan --budget 30m
+bin/hack-af contribute start --budget 30m
+```
+
+Planning and starting each fetch the official `dev`. In a fork you can
+pin the remote name with `--branch upstream/dev`. By default the first
+available suggestion from the local task catalog is used. Add `--task T001`
+to both commands to select a topic. With host GitHub read access, add
+`--online` to the brief, plan and start to consider live activity. See
+[task coordination](community.md) for the separate, optional claim process.
+
+The commands above use 12 cases without publication. For a standard
+submission round, include `--auto-pr` in both the rule experiment plan and
+start for GitHub preflight and a 100-case host review. **A qualifying change
+may be published as soon as verification finishes.** Step 5 describes what
+GitHub receives and the conditions for publication. For manual review first,
+leave off `--auto-pr` and use steps 4 and 5 later.
+
+Use the returned `run` ID in place of `RUN`. To reconnect after a client
+interruption, use `bin/hack-af contribute list` and check the original
+budget and publication setting with `bin/hack-af contribute status RUN`.
+While `ready`, the agent calls `bin/hack-af contribute task RUN` and works
+through `bin/hack-af contribute exec RUN` on stdin. The agent then runs
+`bin/hack-af contribute finish RUN` to pack and close the submission, and
+polls status during review. This command handles both finish operations
+described in step 3. Use `bin/hack-af contribute status RUN --online` to
+check a confirmed PR. If publication is uncertain, check GitHub before
+retrying. For the file paths below, set `trial=build/contributions/RUN/trial`
+with the actual run ID.
+
+## 3. Control a session manually or use another model
 
 For autonomous experiments, configure the provider on the host and set
 `MODEL` to its provider/model identifier. For example, `openai/…` models
@@ -96,21 +157,21 @@ Use `--dry-run` to inspect the Harbor configuration without model calls or
 credential validation.
 
 ```bash
-unset trial proposal
+unset trial local_trial
 hack-af improve --branch "$branch" --agent terminus-2 --model "$MODEL" --budget 2h --out build/try1 && trial=build/try1
 ```
 
-For supervised Codex or another local controller, launch a session in the
+For manual control of a supervised session, use the lower-level tools in the
 first terminal. Wait for `build/live/session/agent.sock`.
 
 ```bash
-unset trial proposal
+unset trial local_trial
 hack-af improve --branch "$branch" --agent session --budget 2h --out build/live && trial=build/live
 ```
 
 In a second terminal under the same Linux user, read the instructions and
 pass shell commands on stdin. Only the task, container commands and the
-finish operation are available. Use a trusted controller. Never type
+finish operation are available in the manual flow. The supervised controller also uses an idempotent pack operation so it can retry on a lost acknowledgment. Use a trusted controller. Never type
 credentials into the session. Each command has a 240-second timeout.
 
 ```bash
@@ -150,21 +211,22 @@ or predictor code directly on the host.
 
 ## 4. Recheck the same proposal
 
-Continue in the same Bash terminal as the launcher in step 3. A successful
-run sets `trial` to its output directory. Inspect the patch and rationale.
-Only a single matching proposal and a successful recheck set `proposal`
-for step 5. If several match, check their origins and select a run directory
-containing only the intended proposal.
+Inspect the patch and rationale. In Bash, set `trial` to the output
+directory of a single successful run, as in step 3. Use the whole local
+trial directory to keep the original job and trial IDs and lock digest
+through review and submission. Resolve ambiguous matches before proceeding.
+If only the proposal survives, `improve --proposal` cannot establish the
+original trial identity.
 
 ```bash
-unset proposal
-matches=("${trial:?Select a successful run from step 3}"/jobs/*/*/artifacts/app/proposal)
-if [[ ${#matches[@]} == 1 && -d "${matches[0]}" ]]; then
-    printf '%s\n' "${matches[0]}"
-    hack-af improve --branch "$branch" --proposal "${matches[0]}" --tier extended --out "$trial/check100" &&
-        cat "$trial/check100/review/review.md" && proposal=${matches[0]}
+unset local_trial
+matches=("${trial:?Select a successful run from step 3}"/jobs/*/*/result.json)
+if [[ ${#matches[@]} == 1 && -f "${matches[0]}" ]]; then
+    folder=$(dirname "${matches[0]}")
+    hack-af import-trial --branch "$branch" --local-dir "$folder" --tier extended --out "$trial/check100" &&
+        cat "$trial/check100/review/review.md" && local_trial=$folder
 else
-    echo 'Expected exactly one proposal in this run.' >&2
+    echo 'Expected exactly one local trial in this run.' >&2
 fi
 ```
 
@@ -206,16 +268,19 @@ bin/hack-af preflight --branch "$branch"
 
 In a fork use `bin/hack-af preflight --branch upstream/dev` after fetching
 upstream. `read_checks_passed` confirms GitHub reads, a matching `dev` commit
-and a reported push role on the target repository. `unverified` means the
-write was never attempted. `null` means no answer was obtained. A
-`blocked` result includes a reason to check before proceeding.
+and a reported push role on the target repository. First-time contributors may
+see `fork_creation_possible` and exit code 0. No personal fork was visible.
+A public upstream must allow forks and a private upstream must explicitly
+report `allow_forking: true`. Only `--auto-pr` can attempt creation.
+`unverified` means no write was attempted. `null` means no answer was obtained.
+A `blocked` result includes a reason to check before proceeding.
 
 The next command performs a fresh host evaluation. **It may create a fork,
 push a branch and open a real PR against `zhoubay/hack-af:dev`** if the
 proposal qualifies.
 
 ```bash
-hack-af improve --branch "$branch" --proposal "${proposal:?Recheck one proposal in step 4}" --auto-pr --out "$trial/submit"
+hack-af import-trial --branch "$branch" --local-dir "${local_trial:?Recheck a local trial in step 4}" --auto-pr --out "$trial/submit"
 ```
 
 To request submission as part of an autonomous single trial, add
@@ -225,12 +290,16 @@ Publication requires a positive host delta with perfect validity on the
 100-case extended panel or the 1,000-case full panel. It uses only a fresh
 review in the current process. A quick run or a static `--check-only` review
 cannot publish. Only the submission tree, catalog and new tests enter the
-commit. GitHub receives the commit and a host-generated summary. The raw
-experiment notes and transcripts stay local.
+commit. GitHub also receives a host summary with the source, job and
+trial IDs and task digest. Local runs have no Hub link. A qualifying
+repeat can add a reference comment on the same PR. Raw experiment notes
+and transcripts stay local.
 
 The publisher checks the patch digest, parent, live upstream `dev` and topic
-branch. It can reuse the same open PR. Inspect remote state after a network
-failure or an update to `dev`. A branch or PR may already exist.
+branch. It searches all PR targets and states for that branch. Only a single
+matching open PR targeting `dev` can be reused. If a maintainer retargeted,
+closed or updated it, or the branch has multiple PRs, inspect the history
+before retrying. Never overwrite a manually synchronized branch.
 Actions evaluates the proposed merge again. A maintainer reviews white-box
 compliance, sources and regressions. Only the official `dev` branch can be
 proposed for [release to `main`](branch-policy.md).

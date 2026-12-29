@@ -178,12 +178,17 @@ def markdown(history):
 
 
 def export(history, out):
+    from tools import credit_page, credits
+
     if out.is_symlink() or out.exists() and not out.is_dir():
         raise ValueError("Expected a directory for generated reports")
     out.mkdir(parents=True, exist_ok=True)
     board = leaderboard.build(history)
+    research = credits.build([row["commit"] for row in history["versions"]])
     files = {"history.json": _encoded(history), "history.md": markdown(history),
              "history.html": timeline.render(history, board),
+             "contributors.html": credit_page.render(research),
+             "contributors.json": _encoded(research),
              "leaderboard.json": _encoded(board),
              "leaderboard.md": leaderboard.markdown(board, _escape)}
     with TemporaryDirectory(dir=out) as tmp:
@@ -214,6 +219,7 @@ def main():
             export(data, args.out)
             print(f"Revisions {len(data['versions'])} · Panels {len(data['panels'])}")
             print(args.out / "history.html")
+            print(args.out / "contributors.html")
             print(args.out / "leaderboard.md")
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))

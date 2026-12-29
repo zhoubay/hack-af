@@ -25,10 +25,13 @@ def endpoint(directory):
         os.close(fd)
 
 
-def request(session, op):
+def exchange(session, op, command=None):
+    """Return a structured reply, with terminal control characters escaped."""
     message = {"op": op}
     if op == "exec":
-        message["command"] = sys.stdin.buffer.read(REQUEST_LIMIT + 1).decode()
+        if not isinstance(command, str) or not command.strip() or "\0" in command:
+            raise ValueError("Expected a nonempty command without NUL bytes")
+        message["command"] = command
     data = json.dumps(message, ensure_ascii=False).encode() + b"\n"
     if len(data) > REQUEST_LIMIT:
         raise ValueError("Split the command into requests below 256 KiB")
@@ -46,13 +49,23 @@ def request(session, op):
     if (not isinstance(result, dict) or type(result.get("code")) is not int
             or not 0 <= result["code"] <= 255):
         raise ValueError("Invalid session response")
-    for key, output in (("stdout", sys.stdout), ("stderr", sys.stderr)):
+    reply = {"code": result["code"]}
+    for key in ("stdout", "stderr"):
         value = result.get(key, "")
         if not isinstance(value, str):
             raise ValueError("Expected text output")
         if value:
             # Prevent container output from sending terminal control sequences.
-            text = "".join(c if c.isprintable() or c in "\n\t" else ascii(c)[1:-1] for c in value)
+            reply[key] = "".join(c if c.isprintable() or c in "\n\t" else ascii(c)[1:-1] for c in value)
+    return reply
+
+
+def request(session, op):
+    command = sys.stdin.buffer.read(REQUEST_LIMIT + 1).decode() if op == "exec" else None
+    result = exchange(session, op, command)
+    for key, output in (("stdout", sys.stdout), ("stderr", sys.stderr)):
+        text = result.get(key, "")
+        if text:
             print(text, file=output, end="" if text.endswith("\n") else "\n")
     return result["code"]
 
@@ -60,7 +73,7 @@ def request(session, op):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("session", type=Path)
-    parser.add_argument("op", choices=["task", "exec", "finish"])
+    parser.add_argument("op", choices=["task", "exec", "pack", "finish"])
     args = parser.parse_args()
     try:
         return request(args.session, args.op)

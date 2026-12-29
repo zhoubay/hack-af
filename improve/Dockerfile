@@ -23,6 +23,7 @@ COPY --from=compiler /NOTICE /usr/local/share/TMalign-NOTICE
 COPY --from=data /data/dev /data/dev
 COPY evaluator/ ./evaluator/
 COPY feedback.py finish.py improve_contract.py rules.py base.json LICENSE.md ATTRIBUTION.md ./
+COPY history.py history.json /opt/af/
 COPY base/ /opt/base/
 WORKDIR /app
 RUN cp -a /opt/base /app/repo && mkdir -p /app/repo/tests /app/proposal \

@@ -59,9 +59,11 @@ class ReleaseTests(unittest.TestCase):
         self.assertRegex(source, r"(?m)^MAIN \?= main$")
 
     def test_history_only_publishes_dev_reports(self):
-        reports = ["history.html", "history.json", "history.md", "leaderboard.json", "leaderboard.md"]
+        reports = ["history.html", "history.json", "history.md", "leaderboard.json", "leaderboard.md",
+                   "contributors.html", "contributors.json"]
         source, _, checkouts = self.check_workflow(
             "history.yml", ["contents: read"], ["build/history/" + f for f in reports], 1)
+        self.assertIn("bin/hack-af attempts check --branch origin/dev", source)
         self.assertRegex(block(source, "push:"), r"(?m)^branches: *\[dev\] *$")
         self.assertRegex(block(source, "history:"), r"(?m)^if: +github\.ref *== *'refs/heads/dev' *$")
         self.assertRegex(checkouts[0], r"(?m)^ *fetch-depth: +0 *$")

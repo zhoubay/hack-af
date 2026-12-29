@@ -1,0 +1,139 @@
+name: hack-af · Sync private Harbor improvement task
+on:
+  push:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hack-af-hub-improve-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  HARBOR_TELEMETRY: '0'
+  LITELLM_LOCAL_MODEL_COST_MAP: 'True'
+
+jobs:
+  validate:
+    if: github.repository == 'zhoubay/hack-af' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - name: Check out the selected dev commit
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Skip a snapshot superseded while queued
+        id: snapshot
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tip="$(git rev-parse --verify refs/remotes/origin/dev)"
+          if [[ "$tip" == "$GITHUB_SHA" ]]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Skipped an obsolete dev snapshot.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Check the trusted tools and public kit
+        if: steps.snapshot.outputs.current == 'true'
+        run: |
+          python3 -IB -c 'import sys; sys.exit(sys.version_info < (3, 12))'
+          make kit check test
+      - name: Install Harbor in an isolated environment
+        if: steps.snapshot.outputs.current == 'true'
+        run: |
+          python3 -IB -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -IB -m pip install 'harbor==0.31.0' 'harbor-framework-client==0.11.0'
+      - name: Build the selected snapshot
+        if: steps.snapshot.outputs.current == 'true'
+        id: build
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -IB tools/hub_sync.py build --base "$GITHUB_SHA" --out "$RUNNER_TEMP/hack-af-improve" >> "$GITHUB_OUTPUT"
+      - name: Run the unchanged oracle in local Docker
+        if: steps.snapshot.outputs.current == 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$RUNNER_TEMP/venv/bin/harbor" run --path "$RUNNER_TEMP/hack-af-improve" \
+            --agent oracle --env docker --force-build --n-concurrent 1 --jobs-dir "$RUNNER_TEMP/oracle"
+      - name: Verify the oracle results for this commit
+        if: steps.snapshot.outputs.current == 'true'
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -IB tools/hub_sync.py oracle --base "$GITHUB_SHA" --jobs "$RUNNER_TEMP/oracle"
+
+  publish:
+    needs: validate
+    if: github.repository == 'zhoubay/hack-af' && github.ref == 'refs/heads/dev' && github.ref_protected && needs.validate.outputs.digest != ''
+    environment: harbor-private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the same dev commit on a fresh runner
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Skip a snapshot superseded while queued
+        id: snapshot
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          tip="$(git rev-parse --verify refs/remotes/origin/dev)"
+          if [[ "$tip" == "$GITHUB_SHA" ]]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Skipped an obsolete dev snapshot.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Install Harbor in an isolated environment
+        if: steps.snapshot.outputs.current == 'true'
+        run: |
+          python3 -IB -c 'import sys; sys.exit(sys.version_info < (3, 12))'
+          python3 -IB -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/python" -IB -m pip install 'harbor==0.31.0' 'harbor-framework-client==0.11.0'
+      - name: Rebuild the selected snapshot
+        if: steps.snapshot.outputs.current == 'true'
+        id: build
+        run: |
+          "$RUNNER_TEMP/venv/bin/python" -IB tools/hub_sync.py build --base "$GITHUB_SHA" --out "$RUNNER_TEMP/hack-af-improve" >> "$GITHUB_OUTPUT"
+      - name: Require an exact match with the validated snapshot
+        if: steps.snapshot.outputs.current == 'true'
+        env:
+          EXPECTED: ${{ needs.validate.outputs.digest }}
+          ACTUAL: ${{ steps.build.outputs.digest }}
+        run: |
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          test "$ACTUAL" = "$EXPECTED"
+      - name: Recheck the live dev ref before publishing
+        if: steps.snapshot.outputs.current == 'true'
+        id: latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          live="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/dev" --jq 'select(.ref == "refs/heads/dev" and .object.type == "commit") | .object.sha')"
+          [[ "$live" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$live" == "$GITHUB_SHA" ]]; then
+            echo 'current=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'Skipped Harbor sync because dev has moved to a newer commit.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Publish the verified private task
+        if: steps.latest.outputs.current == 'true'
+        env:
+          HARBOR_API_KEY: ${{ secrets.HARBOR_API_KEY }}
+          EXPECTED: ${{ needs.validate.outputs.digest }}
+        run: |
+          if [[ -z "${HARBOR_API_KEY:-}" ]]; then
+            message='Harbor task was not synced. Configure HARBOR_API_KEY in the harbor-private environment and rerun on dev.'
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              echo "::error::$message"
+              exit 1
+            fi
+            echo "::warning::$message"
+            exit 0
+          fi
+          "$RUNNER_TEMP/venv/bin/python" -IB tools/hub_sync.py publish --base "$GITHUB_SHA" --task "$RUNNER_TEMP/hack-af-improve" --digest "$EXPECTED"

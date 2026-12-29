@@ -4,16 +4,23 @@ A contribution is an integrated Git revision. A performance record is a reviewed
 measurement that improves on every earlier eligible score in its own panel.
 Documentation, tests and maintenance stay visible even without measurements.
 
+[Research attempts](../docs/attempts.md) have their own review and citation
+history. Use `bin/hack-af history --task T001` to trace credit for negative
+results, replications and follow-up work. Browser reviews have their own
+`static_reviews` count and can be cited by experiments. These reports never change ranks.
+
 ## Build the reports
 
 In a full Linux clone, check out the latest `dev` and run `make history`.
 This verifies the public kit, reads committed Git objects from `HEAD` and
-writes five files in `build/history/`. The development timeline follows
+writes seven files in `build/history/`. The development timeline follows
 `dev` through its first parents. A release merge on `main` has a different
 first-parent history.
 
 | File | Use |
 | --- | --- |
+| `contributors.html` | Search [research profiles](../docs/credits.md) and follow a finding to earlier sources or later PRs. |
+| `contributors.json` | Reuse the reviewed role decisions, citation reasons and distinct counts across tasks. |
 | `leaderboard.md` | Read standings by tier and configuration. Follow a revision link to its contribution in the timeline. |
 | `leaderboard.json` | Reuse ranks, validity counts, full revision IDs, receipt digests and exact panel settings. |
 | `history.html` | Open offline. Search for a contributor, PR, rule ID or commit, and switch between performance panels. |

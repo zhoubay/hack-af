@@ -3,6 +3,10 @@
 [First PR walkthrough](docs/first-pr.md) · [中文教程](docs/first-pr.zh-CN.md) ·
 [Security reports](SECURITY.md) · [MIT License](LICENSE.md) · [Third-party notices](NOTICE.md)
 
+You can [review one claim in a browser](docs/browser.md) with repository read
+access, without installing tools or creating a fork. The instructions below
+cover changes submitted as PRs.
+
 Use an authorized branch or fork. The [milestone guide](docs/milestones.md)
 explains how to freeze a reviewed version for a contest round.
 By contributing original code or documentation, you agree to license it

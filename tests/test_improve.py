@@ -94,6 +94,18 @@ class FlowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.call("--prepare-only")
 
+    def test_selected_task_uses_pinned_branch_and_only_reviewed_prompt(self):
+        self.call("--prepare-only", "--research-task", "T003")
+        assignment = (self.out / "hack-af-improve/instruction.md").read_text()
+        self.assertIn("T003", assignment)
+        self.assertIn(self.base, assignment)
+        self.assertNotIn("Edit `submission/", assignment)
+        self.assertEqual(json.loads((self.out / "run.json").read_bytes())["rounds"][0]["research_task"], "T003")
+        with self.assertRaisesRegex(ValueError, "Unknown task"):
+            self.call("--prepare-only", "--research-task", "custom")
+        with self.assertRaisesRegex(ValueError, "when starting"):
+            self.call("--proposal", "path", "--research-task", "T001")
+
     def test_credentials_never_written_or_forwarded(self):
         self.out.mkdir()
         args = self.args("--dry-run", "--model", "openai/example", "--budget", "2h")

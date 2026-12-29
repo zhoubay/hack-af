@@ -1,0 +1,52 @@
+[
+  {
+    "id": "T001",
+    "kind": "improvement",
+    "title": "Check the R005 regression before trying a new variant",
+    "static_review": {
+      "minutes": 10,
+      "paths": ["records/experiments/pr-8.json"],
+      "prompt": "Compare two recorded runs of #8. Which baseline, candidate, panel and environment match? Cite the rows and propose one check that would isolate a difference. Do not run code."
+    },
+    "rules": [
+      "R005"
+    ],
+    "related_prs": [
+      8
+    ],
+    "prompt": "Inspect experiment #8 with the offline history reader. Explain why a quick gain alone is inconclusive. Propose one small, reversible rule change that differs from the recorded attempt. Compare against the pinned baseline, disable the change for an ablation and report regressions by evaluated panel. Distinguish measured effects from hypotheses."
+  },
+  {
+    "id": "T002",
+    "kind": "replication",
+    "title": "Recheck the evidence and cost of the R009 experiment",
+    "static_review": {
+      "minutes": 10,
+      "paths": ["records/experiments/pr-2.json"],
+      "prompt": "Trace one claim about #2 to its source. Distinguish Actions results from transcribed summaries and identify any missing timing evidence. Do not run code."
+    },
+    "rules": [
+      "R008",
+      "R009"
+    ],
+    "related_prs": [
+      2
+    ],
+    "prompt": "Read the reviewed #2 five-draw selection experiment before testing. Identify the exact baseline, source and panel of each reported comparison. Recheck the hypothesis on the pinned baseline with one isolated change. Compare validity, paired scores and runtime on each measured panel. Include negative findings and explain any differences from the earlier setup."
+  },
+  {
+    "id": "T003",
+    "kind": "review",
+    "title": "Audit how a documented rule matches its implementation",
+    "static_review": {
+      "minutes": 15,
+      "paths": ["submission/predict.py", "submission/RULES.md", "rules/catalog.json"],
+      "prompt": "Locate AA and secondary(sequence) in predict.py. Write your own interpretation before opening RULES.md or the catalog. Cite the source and one explanation, state one agreement or gap and suggest a check. Open discussions last. Do not run or edit code."
+    },
+    "rules": [
+      "R001"
+    ],
+    "related_prs": [],
+    "prompt": "Write a short account of R001 from its code and dependencies before comparing it with RULES.md and the catalog. Check assumptions, sources and edge cases. Record any discrepancy or testable gap and what evidence would resolve it. Preserve the predictor, catalog and tests unchanged. Include the independent reading and comparison in the local reports. This task does not submit a rule PR."
+  }
+]

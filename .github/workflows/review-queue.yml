@@ -1,0 +1,160 @@
+name: hack-af · Review research comments
+
+on:
+  pull_request:
+    branches: [dev]
+    paths:
+      - '.github/workflows/review-queue.yml'
+      - 'tools/review_queue.py'
+      - 'tests/test_review_queue.py'
+  issue_comment:
+    types: [created, edited, deleted]
+  push:
+    branches: [dev]
+    paths:
+      - 'records/attempts/**'
+      - 'records/tasks.json'
+      - 'tools/attempts.py'
+      - 'tools/review_queue.py'
+      - '.github/workflows/review-queue.yml'
+  workflow_dispatch:
+    inputs:
+      create_draft:
+        type: boolean
+        description: I reviewed the source and authorize one draft archive PR
+        default: false
+      comment_id:
+        type: string
+        description: Numeric GitHub comment ID for the draft
+        required: false
+      reviewed_sha256:
+        type: string
+        description: Exact 64-character digest from the reviewed queue entry
+        required: false
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  queue:
+    if: >-
+      github.repository == 'zhoubay/hack-af' &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.user.login == github.repository_owner) ||
+       (github.ref == 'refs/heads/dev' &&
+        (github.event_name != 'issue_comment' ||
+          (!github.event.issue.pull_request && github.event.issue.user.login == github.repository_owner &&
+           startsWith(github.event.issue.title, '[Research] ')))))
+    concurrency:
+      group: research-scan-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      tested_patch: ${{ steps.check.outputs.tested_patch }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan the board with read access
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB tools/review_queue.py | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+      - name: Test queue code before rehearsing
+        if: github.event_name == 'pull_request'
+        run: python3 -B -m unittest discover -s tests -p 'test_review_queue.py'
+      - name: Preview one record on a disposable runner
+        id: preview
+        if: >-
+          github.event_name == 'pull_request' ||
+          (github.event_name == 'workflow_dispatch' && inputs.create_draft &&
+           github.actor == github.repository_owner && github.triggering_actor == github.actor)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_ID: ${{ inputs.comment_id }}
+          DIGEST: ${{ inputs.reviewed_sha256 }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            python3 -IB tools/review_queue.py --rehearse > "$RUNNER_TEMP/attempt.patch"
+            [[ -s "$RUNNER_TEMP/attempt.patch" ]] || exit 0
+          else
+            [[ "$COMMENT_ID" =~ ^[1-9][0-9]{0,18}$ && "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+            python3 -IB tools/review_queue.py --prepare "$COMMENT_ID" "$DIGEST" > "$RUNNER_TEMP/attempt.patch"
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+      - name: Check archive, offline history, attribution and tests
+        if: steps.preview.outputs.ready == 'true'
+        id: check
+        run: |
+          set -euo pipefail
+          git apply --index --whitespace=error "$RUNNER_TEMP/attempt.patch"
+          mapfile -t files < <(git diff --cached --name-only)
+          [[ ${#files[@]} == 2 && ${files[0]} =~ ^records/attempts/A[0-9a-f]{20}\.json$ && ${files[1]} == tools/attempts.py ]]
+          bin/hack-af attempts check --branch origin/dev
+          record="${files[0]}"
+          attempt=$(jq -er .attempt_id "$record")
+          bin/hack-af history --attempt "$attempt" > "$RUNNER_TEMP/history.json"
+          jq -e --arg id "$attempt" '.attempt.attempt_id == $id and .credit.id == $id' "$RUNNER_TEMP/history.json"
+          echo "Confirmed offline history and credit for $attempt"
+          python3 -B -m unittest discover -s tests
+          git apply --cached --reverse --check "$RUNNER_TEMP/attempt.patch"
+          echo "comment=$(jq -er .comment "$record")" >> "$GITHUB_OUTPUT"
+          echo "digest=$(sha256sum "$record" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "tested_patch=$(sha256sum "$RUNNER_TEMP/attempt.patch" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Confirm source still matches the local pin
+        if: steps.preview.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_ID: ${{ steps.check.outputs.comment }}
+          DIGEST: ${{ steps.check.outputs.digest }}
+        run: |
+          set -euo pipefail
+          python3 -IB tools/review_queue.py --verify-pinned "$COMMENT_ID" "$DIGEST"
+          echo "Verified comment $COMMENT_ID in the disposable checkout. No publication from this job." | tee -a "$GITHUB_STEP_SUMMARY"
+
+  archive-draft:
+    needs: queue
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.create_draft &&
+      github.repository == 'zhoubay/hack-af' && github.ref == 'refs/heads/dev' &&
+      github.actor == github.repository_owner && github.triggering_actor == github.actor &&
+      github.run_attempt == 1 && needs.queue.outputs.tested_patch != ''
+    permissions:
+      contents: write
+      issues: read
+      pull-requests: write
+    concurrency:
+      group: research-archive-${{ inputs.comment_id }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Rebuild the tested patch from the current source and open a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMENT_ID: ${{ inputs.comment_id }}
+          DIGEST: ${{ inputs.reviewed_sha256 }}
+          TESTED_PATCH: ${{ needs.queue.outputs.tested_patch }}
+        run: |
+          set -euo pipefail
+          [[ "$COMMENT_ID" =~ ^[1-9][0-9]{0,18}$ && "$DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          python3 -IB tools/review_queue.py --prepare "$COMMENT_ID" "$DIGEST" > "$RUNNER_TEMP/attempt.patch"
+          [[ "$(sha256sum "$RUNNER_TEMP/attempt.patch" | cut -d' ' -f1)" == "$TESTED_PATCH" ]]
+          git apply --index --whitespace=error "$RUNNER_TEMP/attempt.patch"
+          [[ "$(gh api repos/zhoubay/hack-af/commits/dev --jq .sha)" == "$GITHUB_SHA" ]]
+          branch="archive/research-$COMMENT_ID"
+          title="Archive reviewed research comment $COMMENT_ID"
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "$title"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin "HEAD:refs/heads/$branch"
+          gh pr create --repo zhoubay/hack-af --base dev --head "$branch" --draft --title "$title" \
+            --body "Reviewed source comment $COMMENT_ID. Canonical SHA-256 $DIGEST. Verify the record, attribution and source before merging."

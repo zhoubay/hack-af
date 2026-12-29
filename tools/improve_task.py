@@ -13,10 +13,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "benchmark"), str(ROOT)]
 from evaluator.cases import digest
 from evaluator.submission import freeze_submission
-from tools import dev_branch, milestone, revisions, rules, tiers
+from tools import dev_branch, milestone, research_history, revisions, rules, tiers
 
 
-# Only the reviewed predictor, catalog and selected documentation come from --repo.
+# --repo supplies the predictor, catalog, selected docs and a restricted history projection.
 # The generator's own checkout supplies all executable tooling and development data.
 CONTEXT = ("rules/README.md", "rules/provenance.md", "CONTRIBUTING.md",
            "LICENSE.md", "NOTICE.md")
@@ -89,7 +89,9 @@ def build(repo: Path, base: str, out: Path, *, main: str = dev_branch.DEFAULT) -
         sha = freeze_submission(source / "submission", Path(tmp) / "audit")
         _context(repo, base, source)
         _kit(env)
-        for name in ("Dockerfile", "feedback.py", "finish.py"):
+        study = research_history.build(repo, base)
+        _write(env / "history.json", (json.dumps(study, sort_keys=True, allow_nan=False) + "\n").encode())
+        for name in ("Dockerfile", "feedback.py", "finish.py", "history.py"):
             _write(env / name, _source("improve/" + name))
         _write(env / ".dockerignore", _source("improve/dockerignore"))
         for name in ("rules.py", "improve_contract.py"):
@@ -107,6 +109,7 @@ def build(repo: Path, base: str, out: Path, *, main: str = dev_branch.DEFAULT) -
         manifest = {
             "format": 1, "base_commit": base, "submission_sha256": sha,
             "catalog_sha256": digest(source / "rules/catalog.json"),
+            "history_sha256": digest(env / "history.json"),
             "development_sha256": digest(env / "dev.tar.gz"),
             "reserved_tests": _reserved_tests(repo, base),
             "tier": "quick", "limit": limit, "seed": 42,

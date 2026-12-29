@@ -158,7 +158,7 @@ def render(history: dict, board=None) -> str:
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'unsafe-inline'; script-src 'sha256-{integrity}'">
 <title>Version history · hack-af</title><style>{_STYLE}</style></head>
 <body><main>
-<header><b>hack-af</b><h1>Version history</h1>
+<header><b>hack-af</b> · <a href="contributors.html">Research contributions</a><h1>Version history</h1>
 <p>{len(rows)} commit{'' if len(rows) == 1 else 's'} · {unscored} unscored · {len(groups)} development panel{'' if len(groups) == 1 else 's'}</p></header>
 {_standings(board)}
 <div class="row"><h2>Mean fixed TM-score</h2>

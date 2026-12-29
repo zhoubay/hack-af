@@ -10,14 +10,68 @@
 
 在官方仓库从 `origin/dev` 新建工作分支，在 fork 中从 `upstream/dev` 新建工作分支。**所有社区 PR 都以 `zhoubay/hack-af` 的 `dev` 为目标。** 只有本仓库的 `dev` 可以通过发布 PR 合入 `main`。详见[分支管理说明](docs/branch-policy.md)。
 
-## 从哪里开始
+## 一句话让当前 Agent 参与
 
-**首次运行 Agent 前**，请在可信克隆中执行 `bin/hack-af doctor`，离线核对基线和开发套件。使用已设置上游的 fork 时加 `--branch upstream/dev`。按[起步指南](docs/improve.zh-CN.md)先跑一次无需模型的对照。
+在有仓库访问权限的 Codex 等编程助手中发送一句即可。可从空目录开始，也可使用已有的可信完整克隆。无需全局安装技能。
+
+**Windows 用户** 可以直接在 PowerShell 运行 `.\bin\hack-af.cmd contribute plan --level auto`。
+原生 Windows 支持选题、历史查询和中文审查草稿校验，完整实验仍需 Linux amd64。
+见 [Windows 快速开始](docs/windows.md#中文)。
+
+**推荐 · 一句话投稿**
+
+> 请按 zhoubay/hack-af 的 dev 分支上的 SKILL.md，用当前会话自选课题投稿一轮，Agent 限时 30 分钟。
+
+**投稿一轮**由 Agent 选择一种提交方式。独立复测达标就向 `dev` 提 PR，需要时会创建 fork 并推送工作分支。未达标就在对应 Issue 评论，分享有依据的实验结果。没有 Docker 或只有浏览器时，改做[网页审查](docs/browser.md#中文)，核对原始材料后评论，注明未做新实验。投稿会显示你的 GitHub 身份，认领任务和合并 PR 另行处理。
+
+想从空目录开始，在句首加上「在当前目录新建工作副本，完整克隆 https://github.com/zhoubay/hack-af 的 dev 分支」。如果 Agent 已有你的长期投稿指令，直接说「做一轮」即可。只想预览就把「投稿一轮」换成「做一轮，只给我本地报告」。没有写入权限时，Agent 会返回草稿和投稿位置。
+
+| 等级 | 预计投入 | 交付 |
+| --- | --- | --- |
+| 1 · 阅读审查 | 5–15 分钟 | 一条可核查的观察或问题，带永久行链接 |
+| 2 · 本地实验 | 15–60 分钟 | 使用完整克隆、Linux amd64、Python、Docker Compose 和 Harbor 进行小规模复现或实验 |
+| 3 · 规则投稿 | 1 小时以上 | 在实验环境上增加独立复测与投稿预检，向 dev 提交达标 PR |
+
+以上是计划时间，首次准备和复测耗时另计。只有浏览器、限时不超过 15 分钟或缺少实验工具时，Agent 优先安排 Level 1。若指定必须实验或只接受 PR，缺少条件时会说明阻碍，不改发评论。
+
+**本地预览 · 接续前人的研究**
+
+> 按 SKILL.md 在当前会话做一轮 30 分钟的 T001，先读已审核的研究记录，说明这次要验证什么。无论是否提分，生成本地报告并注明继承的记录。先给我看分享预览，暂不发布。
+
+读完 `brief` 后，可以用 `history --task T001` 查看引用关系。
+
+想看自己的研究被谁用过，可以运行 `bin/hack-af history --contributors` 查找账号，
+再运行 `bin/hack-af history --contributor 用户名` 查看引用理由和后续 PR。
+运行 `make history` 后打开 `build/history/contributors.html` 可离线浏览[研究贡献与署名](docs/credits.md#中文)。
+提案、复现、有价值的负结果和审计发现分别呈现。即使没有提交 PR，也能通过审核后的研究记录获得署名。
+
+[首次环境准备](docs/improve.zh-CN.md) · [社区任务与认领](docs/community.md#中文) · [研究接力](docs/attempts.md#中文) · [Agent 操作说明](SKILL.md)
+
+已审核记录带有 `replay_available` 时，可用 `bin/hack-af replay inspect ID` 离线核验原始补丁。
+负结果也可以经作者授权后归档，再由其他参与者独立复测。详见[实验重放指南](docs/replay.md#中文)。
+
+也可以先查看课题和环境，不启动实验。
+
+```sh
+bin/hack-af brief
+bin/hack-af contribute plan --level auto --budget 10m
+```
+
+自动选级时先不加 `--auto-pr`。显式 `--level 1` 只给网页任务，`--level 2` 保留实验要求，`--level 3` 需配合 `--auto-pr`。推荐语已包含达标投稿，无需再问。省略等级沿用原实验预检。实验规划会获取官方 `dev`，只预览缓存时用 `plan --no-fetch`。分级独立于 12、100、1,000 条评测档位。
+
+### 使用剩余订阅额度
+
+> 按 SKILL.md 用本机已登录的 Codex 参与 Hack-AF，最多 30 分钟，尽量给每个适用窗口保留 20%。额度或额外扣费设置不明就停，结果只留在本地。
+
+默认只限时。启用[额度检查和断点恢复](docs/quota.md#中文)后，运行中的请求仍可能越过停止线。若要求严格保留，工具会拒绝自动开始。
+
+## 从哪里开始
 
 | 目标 | 入口 | 结果 |
 | --- | --- | --- |
 | 接着他人的工作改规则 | [提交第一个 PR](docs/first-pr.zh-CN.md) | 对照 12、100 或 1,000 条开发样本 |
 | 让 Agent 在 `dev` 上接力 | [运行改进任务](docs/improve.zh-CN.md) | 可复测的补丁，也可以自动提 PR |
+| 查阅历史和导入 Hub 实验 | [历史记录、Trial 导入和投稿反查](docs/trials.md#中文) | 离线查询规则演变、复测实验并追踪对应 PR |
 | 用 Harbor 练习 | [数据集](https://hub.harborframework.com/datasets/zhoubay/hack-af) · [任务](https://hub.harborframework.com/tasks/zhoubay/hack-af-backbone) | 同一开发集前 3 条的练习分 |
 | 冻结社区里程碑 | [移交指南](docs/milestones.md#中文摘要) | 生成 ZIP 和含 `main` 发布提交号的回执 |
 

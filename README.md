@@ -17,17 +17,84 @@ Start a topic branch from `origin/dev` in the official repository or
 `zhoubay/hack-af:dev`.** The release PR to `main` must come from this
 repository's own `dev` branch. See the [branch policy](docs/branch-policy.md).
 
-## Choose a starting point
+## Ask your current agent to contribute
 
-**First agent run?** In a trusted clone, run `bin/hack-af doctor` to check
-the cached baseline and kit offline. For a fork with an upstream remote,
-add `--branch upstream/dev`. [Prepare the first trial](docs/improve.md)
-before using model credits.
+Use a coding agent with repository access. No global skill installation is required.
+
+On Windows, run `.\bin\hack-af.cmd contribute plan --level auto` in PowerShell.
+Native Windows supports Level 1 reviews. See the [Windows guide](docs/windows.md)
+for draft validation, research history and the Linux experiment requirements.
+
+**Recommended · Submit one contribution**
+
+> Follow SKILL.md on the dev branch of zhoubay/hack-af. Choose a task and submit one contribution in this session with a 30-minute agent budget.
+
+The agent chooses one way to submit. A qualifying result goes to `dev` as
+a PR, including a fork and topic push if needed. Otherwise the agent shares
+the findings in a comment on the matching Issue. With
+only a browser or no Docker, [review a claim](docs/browser.md) and post
+the evidence, stating that no new experiment ran. Your GitHub identity
+will be visible. Claims and merges are separate.
+
+For an empty directory, prepend “Make a new full clone of the dev branch of
+https://github.com/zhoubay/hack-af here.” An agent with standing submission
+instructions can reuse them. For a private round replace “submit one contribution”
+with “keep the report local.” Without write access you get a draft and
+destination. Setup and independent scoring can take additional time.
+
+| Level | Estimate | Outcome |
+| --- | --- | --- |
+| 1 · Review | 5–15 min | An evidence-backed observation or question with permanent line links |
+| 2 · Experiment | 15–60 min | A local experiment or replication in a full clone with Linux amd64, Python, Docker Compose and Harbor |
+| 3 · Submit | 1 hour or more | Independent review and submission preflight, followed by a qualifying PR with permission |
+
+For general requests the agent chooses Level 1 with browser-only access, a
+budget of 15 minutes or less, or missing trial tools. If you require an
+experiment or only accept a PR, the agent reports any blocker without
+substituting a comment. These levels are independent
+of the 12, 100 and 1,000 case evaluation panels.
+
+**Private preview · Continue an earlier investigation**
+
+> Follow SKILL.md and spend up to 30 minutes on T001 in this session. Read prior reviewed attempts first, explain what remains to test and credit the attempts you build on. Even if scores fall, prepare a private report and show me the sharing preview. Do not post it.
+
+[First-time setup](docs/improve.md) · [Research tasks](docs/community.md) · [Research handoffs](docs/attempts.md) · [Agent instructions](SKILL.md)
+
+When a reviewed attempt has `replay_available`, use `bin/hack-af replay inspect ID`
+to verify the original patch offline. See [experiment replay](docs/replay.md)
+for opt-in export and a fresh, isolated measurement, including negative results.
+
+To inspect the queue and check readiness without starting a trial, run
+
+```sh
+bin/hack-af brief
+bin/hack-af contribute plan --level auto --budget 10m
+```
+
+Use `--level 1` for a browser review or `--level 2` for experiment checks.
+`--level 3` requires `--auto-pr` after the initial capability check.
+The recommended prompt already covers qualifying PRs. Omitting the level keeps
+the original trial checks. Experiment plans fetch the project's `dev` by
+default. For a cached preview use `plan --no-fetch`. For offline kit checks use
+`bin/hack-af doctor` with `--branch upstream/dev` in a fork.
+
+### Use spare subscription quota
+
+> Use the signed-in Codex profile on this host. Spend up to 30 minutes on
+> hack-af, aiming to leave 20% of every applicable window. Stop if the quota
+> or paid fallback setting is unknown. Keep the result local.
+
+[Quota checks and recovery](docs/quota.md) are opt-in. An active request
+can cross a threshold. A guaranteed reserve cannot be enforced here.
+
+## Choose a starting point
 
 | Goal | Start here | Result |
 | --- | --- | --- |
 | Improve a rule with others | [Fork and open a PR](docs/first-pr.md) | Paired feedback on 12, 100 or 1,000 development examples |
 | Ask an agent to build on `dev` | [Run an improvement trial](docs/improve.md) | A tested patch and optional GitHub PR |
+| Trace a rule or import a Hub trial | [Experiment history and trial import](docs/trials.md) | Offline rule changes, host review and PR links |
+| See who built on your work | [Research contributions](docs/credits.md) | Contributor profiles, reviewed uses and links to downstream PRs |
 | Try the task in Harbor | [Dataset](https://hub.harborframework.com/datasets/zhoubay/hack-af) · [Task](https://hub.harborframework.com/tasks/zhoubay/hack-af-backbone) | A practice reward on the first 3 of the same 1,000 examples |
 | Freeze a community version | [Milestone handoff](docs/milestones.md) | A reproducible ZIP and a receipt for a `main` release |
 

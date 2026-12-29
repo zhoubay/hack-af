@@ -11,7 +11,14 @@ import stat
 REPORTS = ("proposal.md", "experiments.json", "ablation.json")
 CATALOG = "rules/catalog.json"
 PIN = "base_commit.txt"
-_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY
+
+
+def _read_flags():
+    # Static reviews import the schema on Windows. Only the Linux verifier
+    # opens untrusted proposals, and every protection below is mandatory.
+    if os.name != "posix":
+        raise ValueError("Proposal verification requires Linux amd64 (WSL2 on Windows).")
+    return os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY
 
 
 def _oid(value):
@@ -46,7 +53,7 @@ def _read(fd, name, limit):
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise ValueError("Proposal files must be regular, unlinked files")
     regular(os.stat(name, dir_fd=fd, follow_symlinks=False))
-    with os.fdopen(os.open(name, _FLAGS, dir_fd=fd), "rb") as stream:
+    with os.fdopen(os.open(name, _read_flags(), dir_fd=fd), "rb") as stream:
         regular(os.fstat(stream.fileno()))
         data = stream.read(limit + 1)
     if len(data) > limit or b"\0" in data or not data.decode().strip():
@@ -56,6 +63,7 @@ def _read(fd, name, limit):
 
 def collect(proposal: Path, base_commit: str) -> dict[str, bytes]:
     """Capture only the allowed bytes once. Never follow agent-supplied links."""
+    flags = _read_flags()
     if __package__ == "tools":
         from benchmark.evaluator.submission import _capture
     else:  # Standalone Harbor verifier with the same pinned practice evaluator.
@@ -81,7 +89,7 @@ def collect(proposal: Path, base_commit: str) -> dict[str, bytes]:
                     result.update(("submission/" + key, data) for key, data in files.items())
                     continue
                 elif name in ("rules", "tests"):
-                    child = os.open(name, _FLAGS | os.O_DIRECTORY, dir_fd=fd)
+                    child = os.open(name, flags | os.O_DIRECTORY, dir_fd=fd)
                     try:
                         visit(child, name + "/")
                     finally:
@@ -93,7 +101,7 @@ def collect(proposal: Path, base_commit: str) -> dict[str, bytes]:
                 result[key] = _read(fd, name, (256 if key == CATALOG else 64) << 10)
 
     try:
-        root = os.open(proposal, _FLAGS | os.O_DIRECTORY)
+        root = os.open(proposal, flags | os.O_DIRECTORY)
         try:
             visit(root, "")
         finally:
