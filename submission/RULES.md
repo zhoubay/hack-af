@@ -82,9 +82,35 @@ below about 4.8 angstroms. clear() checks all new nonadjacent backbone atom
 pairs at a stricter-than-required 2.05 angstrom minimum. Take the first clear
 candidate among the best 12. On failure retry with all torsion states available
 at the first three positions. If still trapped, back up two blocks and resample.
-After nine failures use a single ideal helix to ensure a continuous chain.
+After nine failures discard that walk.
 The search sizes are hand-set runtime limits. Energy scales and torsion mixtures
 are hand-chosen qualitative preferences, with no fitted weights.
+
+## Choosing a complete backbone
+
+A single early turn can redirect every later block. To reduce sensitivity
+to that draw, sample_backbone() runs up to nine walks with the same labels
+and one advancing random stream. The first walk uses the original draw.
+Only complete walks vote. If none succeeds, return the original emergency
+ideal helix. With one or two successes, keep the first. For chains shorter
+than eight residues there is no eligible gap, so stop at the first success.
+
+For each gap g = 4, 8, 16, ... with 2g <= chain length, consensus() computes
+the CA distance between positions i and i+g in every successful walk. Take
+the median across walks separately for each pair. For each walk, cap its
+absolute deviation from that median at 6 angstroms and average over i.
+Sum these averages over gaps and choose the lowest loss, breaking ties in
+generation order. Distances are invariant to rigid motion. Returning the
+entire selected walk preserves the existing backbone and clash checks.
+
+The gap starts beyond immediate neighbors and doubles to cover several
+scales with equal weight, always retaining at least half the chain as
+starting positions. The cap limits the effect of a displaced segment.
+Nine walks and the cap are hand choices. Consensus can reinforce shared
+packing errors and costs up to nine growth attempts per chain. To ablate
+selection, take the first complete walk from the same draws. No extra
+statistics or references are used. The contributor requested a fresh cloud
+experiment. OpenAI Codex (GPT-6) chose this rule and wrote the changes.
 
 ## Limitations
 

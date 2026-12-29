@@ -177,7 +177,7 @@ def blocks(labels):
 
 
 def build(sequence, labels, rng):
-    """Greedily pack fragments. Backtrack across a trapped junction."""
+    """Return a complete greedy walk, or None if backtracking is exhausted."""
     coords = np.zeros((len(sequence),4,3))
     weight = np.array([1.45 if r in 'AILMFVWYC' else 0.75 for r in sequence])
     spans = list(blocks(labels))
@@ -199,15 +199,42 @@ def build(sequence, labels, rng):
             failures += 1
             j = max(0,j-2)
             history = history[:j+1]
-    if j < len(spans):
-        return extend(np.zeros(3), np.eye(3), np.zeros((1,len(sequence)),int))[0][0]
-    return coords
+    return coords if j == len(spans) else None
+
+
+def consensus(models):
+    """Choose an intact walk near the median CA distances at several scales."""
+    if len(models) <= 2:
+        return models[0]
+    ca = np.stack([model[:, 1, :] for model in models])
+    loss = np.zeros(len(models))
+    gap = 4
+    while 2 * gap <= ca.shape[1]:
+        distance = np.linalg.norm(ca[:, gap:] - ca[:, :-gap], axis=2)
+        deviation = np.abs(distance - np.median(distance, axis=0))
+        loss += np.minimum(deviation, 6.0).mean(axis=1)
+        gap *= 2
+    return models[np.argmin(loss)]
+
+
+def sample_backbone(sequence, labels, rng):
+    """Failed walks must not give the emergency helix votes in consensus."""
+    models = []
+    for _ in range(9):
+        model = build(sequence, labels, rng)
+        if model is not None:
+            models.append(model)
+            if len(sequence) < 8:
+                break  # No eligible distance scale.
+    if models:
+        return consensus(models)
+    return extend(np.zeros(3), np.eye(3), np.zeros((1,len(sequence)),int))[0][0]
 
 
 def predict(sequence: str, seed: int) -> str:
     rng = np.random.default_rng(seed % (2**32))
     labels = secondary(sequence)
-    coords = build(sequence,labels,rng)
+    coords = sample_backbone(sequence, labels, rng)
     lines = []
     for i, (aa, group) in enumerate(zip(sequence,coords),1):
         for name,(x,y,z) in zip(('N','CA','C','O'),group):
