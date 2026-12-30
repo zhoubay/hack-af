@@ -53,11 +53,13 @@ class AttributionBoardTests(unittest.TestCase):
         url = "https://github.com/zhoubay/hack-af/issues/32#issuecomment-8184537485"
         with patch.object(leaderboard_profiles, "load", return_value=profiles):
             page = leaderboard_page.render(board)
-        for text in ("Method source", ">@BNSWT</a>", url, "Removed the helix cap | &lt;img&gt;",
-                     "Implementation", "Linear decoder and tests"):
-            self.assertEqual(page.count(text), 3)  # card, promotion, Full panel
-        for text in ("public name", 'href="https://github.com/qingsong1023"', ">@coauthor</a>"):
-            self.assertEqual(page.lower().count(text), 4)  # Git profiles also appear on Quick
+        card, promotions = page.split('<h2 id="promotions-title">Full promotions</h2>')
+        for area in (card, promotions):
+            for text in ("Method source", ">@BNSWT</a>", url, "Removed the helix cap | &lt;img&gt;",
+                         "Implementation", "Linear decoder and tests"):
+                self.assertEqual(area.count(text), 1)
+            for text in ("public name", 'href="https://github.com/qingsong1023"', ">@coauthor</a>"):
+                self.assertEqual(area.lower().count(text), 1)
         self.assertNotIn("private Git name", page)
         self.assertNotIn("<img>", page)
         md = leaderboard.markdown(board, history._escape)

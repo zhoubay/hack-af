@@ -1,0 +1,170 @@
+* { box-sizing: border-box }
+:root {
+  --ink: #15262b;
+  --teal: #076375;
+  --line: #dce4e6;
+  --muted: #526369;
+  --green: #087156;
+}
+body {
+  margin: 0;
+  color: var(--ink);
+  font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.wrap { width: min(1110px, 90%); margin: auto }
+button { border: 0; padding: 0; font: inherit; background: none; color: inherit; cursor: pointer }
+button, .pill { display: inline-flex; align-items: center; gap: 7px }
+a { color: var(--teal); text-decoration: none; font-weight: 500 }
+a:hover, #help:hover, #export:hover { text-decoration: underline; text-underline-offset: 3px }
+:focus-visible { outline: 3px solid #18768c; outline-offset: 3px }
+[hidden] { display: none !important }
+code { font: .94em ui-monospace, Consolas, monospace }
+p { margin: 0; color: var(--muted) }
+button svg, .branch svg, .pill svg {
+  width: 17px; height: 17px; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+.bar, .toolbar, footer { display: flex; align-items: center; justify-content: space-between }
+.bar { height: 69px; gap: 24px; font-size: 14px }
+.logo, .branch, .score, .facts { display: flex; align-items: center; gap: 8px }
+.logo { font-size: 23px; letter-spacing: -.8px; font-weight: 650 }
+.logo svg { color: var(--teal) }
+.branch { margin-right: auto; color: var(--muted); border-left: 1px solid var(--line); padding-left: 22px; font-size: 13px }
+.pill { border: 1px solid #cbd6d9; border-radius: 32px; padding: 8px 16px; color: var(--ink); font-weight: 500 }
+.pill:hover { background: #f0f6f6; text-decoration: none }
+.hero {
+  position: relative;
+  isolation: isolate;
+  border-block: 1px solid #e5ebed;
+  background: radial-gradient(closest-side at 76% 55%, #dcecedb8, transparent 110%),
+              radial-gradient(closest-side at 88% 63%, #f6e6c792, transparent 145%);
+}
+.hero::before {
+  content: "";
+  position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(90deg, #34606612 1px, transparent 1px),
+              linear-gradient(#34606612 1px, transparent 1px);
+  background-size: 26px 26px;
+  mask-image: linear-gradient(90deg, transparent 30%, black 75%, transparent);
+}
+.hero .wrap { padding: 39px 0 40px; position: relative }
+.fold { position: absolute; right: -2.5%; width: 45%; top: 50%; transform: translateY(-50%); z-index: -1 }
+h1 { font-size: clamp(32px, 3.35vw, 46px); margin: 0; font-weight: 450; line-height: 1.2; letter-spacing: -.036em }
+.tagline { margin: 9px 0 29px; font-size: 16px }
+#highlight { width: 57%; font-size: 14px; color: var(--muted) }
+summary { cursor: pointer; width: fit-content }
+summary::marker { color: var(--teal) }
+summary a { font-weight: 650 }
+.metadata { overflow-wrap: anywhere; padding: 8px 0 }
+.score { gap: 6px 17px; flex-wrap: wrap; margin-top: 5px }
+.score strong { font-size: 38px; font-weight: 400; line-height: 1.16; letter-spacing: -1px; color: var(--teal) }
+.score em { font-weight: 600; font-style: normal; color: var(--green); font-size: 16px; margin-right: 3px }
+
+.toolbar { padding: 28px 0 18px; gap: 12px }
+.toolbar p { margin-top: 3px; font-size: 14px }
+h2 { margin: 0; font-size: 22px; font-weight: 550; letter-spacing: -.02em }
+#export { font-size: 13px; color: var(--teal); padding: 10px 0 10px 8px }
+.box, .empty { border: 1px solid var(--line); border-radius: 16px; overflow-x: auto }
+.empty { background: #f9fbfb; text-align: center; padding: 40px 22px }
+table { border-collapse: collapse; width: 100%; text-align: left; font-size: 15px }
+td, th { padding: 19px 22px; white-space: nowrap; border-bottom: 1px solid #e6ecee; font-weight: 400 }
+thead th { font-size: 13px; font-weight: 500; color: var(--muted); padding-block: 14px }
+tbody tr:last-child > *, tbody tr:has(+ .detail[hidden]:last-child) > * { border-bottom: 0 }
+tbody tr:not(.detail):hover { background: #f9fbfb }
+th a { font-weight: 600 }
+.badge { display: inline-block; background: #e8f3f2; color: #166257; font-size: 12px; padding: 2px 9px; border-radius: 20px; margin-left: 9px }
+.people, tbody th { white-space: normal; overflow-wrap: anywhere }
+.people a { font-weight: 400; color: #245c67 }
+.people b, .credit b { display: block; font-size: .9em }
+.people div + div, .credit div + div { margin-top: .5rem }
+#promotions tr > :nth-child(n+3) { text-align: right }
+#promotions tr > :nth-child(4) { background: #f5f8f8 }
+[data-label="Candidate"] { font-size: 16px; font-weight: 600 }
+[data-label="Δ vs base"] { color: var(--green); font-weight: 600 }
+.end { width: 58px; padding: 0 14px }
+body:not(.enhanced) .end { display: none }
+.end button { display: grid; place-items: center; color: #344d54; width: 36px; height: 36px; border-radius: 50%; margin: auto }
+.end button:hover, .end button[aria-expanded=true] { background: #e5efef }
+.end button[aria-expanded=true] svg { transform: rotate(180deg) }
+.detail td { font-size: 13px; background: #f9fbfb; white-space: normal; padding: 16px 22px }
+.facts { flex-wrap: wrap; gap: 10px 32px; color: var(--muted); overflow-wrap: anywhere }
+.facts code { color: #193943; margin-left: 5px }
+.note { margin-top: 16px; font-size: 13px; line-height: 1.6 }
+footer.wrap { margin-top: 42px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); padding: 19px 0 28px; gap: 8px; flex-wrap: wrap }
+dialog { border: 0; box-shadow: 0 16px 90px #102c383a; background: white; color: var(--ink); padding: 30px; border-radius: 20px; width: min(540px, 90vw) }
+dialog::backdrop { background: #10293347; backdrop-filter: blur(3px) }
+dialog h2 { margin: 0 0 6px }
+dialog p { margin-bottom: 15px; line-height: 1.65 }
+dialog b { color: var(--ink) }
+dialog form { text-align: right }
+
+@media (max-width: 1030px) {
+  .tagline { font-size: 15px }
+  td, th { padding: 17px 12px }
+  .end { padding: 0 7px }
+}
+@media (max-width: 780px) {
+  .wrap { width: calc(100% - 36px) }
+  .bar { height: 60px; gap: 16px; font-size: 13px }
+  .branch { display: none }
+  .logo { margin-right: auto; font-size: 21px }
+  .pill { padding: 7px 12px }
+  .hero .wrap { padding: 26px 0 }
+  .hero::before { mask-image: linear-gradient(90deg, transparent 10%, black 95%) }
+  h1 { font-size: 34px; max-width: 60% }
+  .fold { width: 40%; top: 38%; right: -1% }
+  .tagline { margin: 9px 0 19px; max-width: 60%; font-size: 14px }
+  .score { gap: 3px 10px }
+  .score strong { font-size: 30px }
+  .score em { font-size: 14px }
+  #highlight { font-size: 13px }
+  .toolbar { padding: 19px 0 14px }
+  .toolbar p { font-size: 13px }
+  h2 { font-size: 19px }
+  table, tbody, .detail, .detail td { display: block }
+  thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden }
+  tbody tr:not(.detail) {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    align-items: center; gap: 7px 2px;
+    padding: 10px 15px 15px;
+    position: relative; border-bottom: 1px solid var(--line);
+  }
+  tbody tr:last-child, tbody tr:has(+ .detail[hidden]:last-child) { border-bottom: 0 }
+  tbody tr > *, td[data-label] { border: 0; padding: 0; font-size: 14px; white-space: normal }
+  .people { grid-column: 2/4; padding-block: 6px }
+  #promotions .people { margin-right: 31px }
+  .badge { font-size: 11px; padding: 2px 6px; margin-left: 4px }
+  #promotions tr > :nth-child(3) { text-align: left }
+  #promotions tr > :nth-child(4) { background: transparent; text-align: center }
+  td[data-label]::before {
+    content: attr(data-label); display: block; color: var(--muted);
+    font-size: 12px; font-weight: 400; margin-bottom: 3px;
+  }
+  .end { position: absolute; right: 6px; top: 7px; width: 36px; padding: 0 }
+  .facts { display: grid; gap: 7px }
+  .detail td { padding: 13px 15px }
+  .note { font-size: 12px }
+  footer.wrap { margin-top: 26px; font-size: 12px }
+}
+@media (max-width: 560px) {
+  .bar { gap: 12px }
+  #help svg, .extra { display: none }
+  .fold { width: 43%; right: -2%; top: 52px }
+  h1 { font-size: clamp(25px, 7.4vw, 33px); line-height: 1.12 }
+  .tagline { max-width: none; margin: 10px 0 17px }
+  .hero .wrap { padding: 22px 0 19px }
+  #highlight { width: 100% }
+  .score strong { font-size: 28px }
+}
+@media (max-width: 380px) {
+  .bar { font-size: 12px }
+  #export span, .badge { display: none }
+  #export { padding: 10px }
+  .pill { padding: 6px 8px }
+  .logo svg { width: 26px }
+  td[data-label], .people { font-size: 12px }
+  .score span { font-size: 12px }
+  .score em { font-size: 13px }
+}

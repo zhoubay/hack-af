@@ -55,105 +55,75 @@ def _pulls(row):
                      for pr in numbers)
 
 
-def _promotions(promotions, profiles):
+def _promotions(promotions, profiles, size):
+    """Only audited, fully valid pairs are included, newest first."""
+    if not promotions:
+        return '<p class="empty">No Full promotions have been registered yet.</p>'
     rows = []
-    for row in reversed(promotions):
+    for i, row in enumerate(reversed(promotions)):
+        panel = escape(row["panel"])
+        latest = '<span class="badge">Latest</span>' if i == 0 else ""
         rows.append(
-            f'<tr><th scope="row">{_pulls(row)}</th>'
+            f'<tr><th scope="row">{_pulls(row)}{latest}</th>'
             f'<td class="people">{_contributors(row, profiles) or "—"}</td>'
-            f'<td class="revision">{_revision(row["commit"])}</td>'
             f'<td data-label="Base">{row["base_score"]:.7f}</td>'
             f'<td data-label="Candidate">{row["score"]:.7f}</td>'
-            f'<td data-label="Δ vs base">{row["delta"]:+.7f}</td></tr>'
+            f'<td data-label="Δ vs base">{row["delta"]:+.7f}</td>'
+            f'<td class="end"><button type="button" aria-controls="details-{i}" '
+            f'aria-expanded="true" aria-label="Details for revision {escape(row["commit"][:12])}">'
+            '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button></td></tr>'
+            f'<tr class="detail" id="details-{i}"><td colspan="6"><div class="facts">'
+            f'<span>Revision {_revision(row["commit"])}</span>'
+            f'<span>Configuration <code>{panel}</code></span>'
+            f'<span>Valid cases <code>{size:,} / {size:,}</code></span>'
+            '</div></td></tr>'
         )
     return f"""
-<h2 id="promotions-title">Full promotions</h2>
-<p>Each row compares the base and candidate in the same run, newest first.</p>
-<div class="scroll promotions" tabindex="0">
-  <table aria-labelledby="promotions-title">
-    <thead><tr><th>PR</th><th>Contributors</th><th>Revision</th>
-      <th>Base</th><th>Candidate</th><th>Δ vs base</th></tr></thead>
-    <tbody>{"".join(rows)}</tbody>
-  </table>
-</div>
-<h2>Rankings by configuration</h2>
-<p>Different runner or scorer images can affect scores. Each configuration has its own ranking.</p>"""
-
-
-def _panel(panel, size, label, profiles):
-    name = escape(panel["panel"])
-    rows = []
-    for row in panel["rows"]:
-        rank = row["rank"]
-        place = "Unranked" if rank is None else f"#{rank:d}"
-        rows.append(
-            f'<tr><th scope="row">{place}</th>'
-            f'<td class="people">{_contributors(row, profiles) or "—"}</td>'
-            f'<td class="prs">{_pulls(row) or "—"}</td>'
-            f'<td data-label="Revision">{_revision(row["commit"])}</td>'
-            f'<td data-label="Mean TM-score">{row["score"]:.7f}</td>'
-            f'<td data-label="Valid cases">{row["valid_cases"]:,} / {size:,}</td></tr>'
-        )
-    return f"""
-    <div class="scroll" tabindex="0">
-      <table>
-        <caption>{label} <code>{name}</code></caption>
-        <thead><tr><th>Rank</th><th>Contributors</th><th>PR</th><th>Revision</th>
-          <th>Mean TM-score</th><th>Valid cases</th></tr></thead>
-        <tbody>{"".join(rows)}</tbody>
-      </table>
-    </div>"""
+<div class="box">
+    <table aria-labelledby="promotions-title">
+      <thead><tr><th>Pull request</th><th>Contributors</th><th>Base</th>
+        <th>Candidate ↑</th><th>Δ vs base</th><th class="end" aria-label="Details"></th></tr></thead>
+      <tbody>{"".join(rows)}</tbody>
+    </table>
+  </div>
+  <p class="note">Each gain compares the candidate with its own base. Runner and scorer versions can differ between runs.</p>
+"""
 
 
 def render(board, *, github=False):
-    """Show paired promotions separately from the ranks within each configuration."""
+    """Publish one Full promotion history. Keep per-configuration ranks in the offline reports."""
     record = board["record_board"]
     promotions = board.get("promotions", [])
     highlight = promotions[-1] if promotions else record["best"]
     featured = record["panel"]
     profiles = leaderboard_profiles.load(board, github=github)
-    labels = {featured: "Featured configuration"}
     credit = _contributors(highlight, profiles) if highlight else ""
     if promotions:
-        labels[featured] = "Initial reference"
         featured = highlight["panel"]
-        labels[featured] = "Latest promotion"
         revision_label = f'Latest registered Full promotion · {_pulls(highlight)}'
-        change = f'<small>Δ {highlight["delta"]:+.7f} vs base in the same run</small>'
+        change = (f'<span><em>Δ {highlight["delta"]:+.7f}</em> vs base'
+                  '<span class="extra"> in the same run</span></span>')
     else:
         revision_label, change = "Record revision", ""
         if highlight:
             credit = " · ".join(filter(None, (credit, _pulls(highlight))))
-    controls, sections = [], []
-    for tier in sorted(board["tiers"], key=lambda item: -item["total_cases"]):
-        key, size = escape(tier["tier"]), tier["total_cases"]
-        checked = " checked" if key == "full" else ""
-        controls.append(
-            f'<input type="radio" name="tier" id="{key}"{checked}>'
-            f'<label for="{key}">{key.title()} <span>{size:,}</span></label>'
-        )
-        panels = sorted(tier["panels"], key=lambda panel: panel["panel"] != featured)
-        tables = "".join(_panel(panel, size, labels.get(panel["panel"], "Configuration"), profiles)
-                         for panel in panels)
-        if not tables:
-            tables = f'<p class="empty">No results registered for the {size:,}-case tier yet.</p>'
-        sections.append(f'<section aria-labelledby="{key}-title" class="{key}">'
-                        f'<h2 id="{key}-title">{key.title()} · {size:,} cases</h2>{tables}</section>')
+    # Pages publishes only index.html. Inline the local assets, never the private report.
+    def asset(suffix):
+        return Path(__file__).with_suffix(suffix).read_text(encoding="utf-8")
 
-    template = Template(Path(__file__).with_suffix(".html").read_text(encoding="utf-8"))
-    return template.substitute(
+    return Template(asset(".html")).substitute(
+        css=asset(".css"), script=asset(".js"), ribbon=asset(".svg"),
+        project=trial_links.PROJECT,
         snapshot=_revision(board["tip"]) if board["tip"] else "—",
         score_label="Mean TM-score" if promotions else "Best mean TM-score",
         change=change,
         revision_label=revision_label,
-        promotions=_promotions(promotions, profiles) if promotions else "",
+        promotions=_promotions(promotions, profiles, record["total_cases"]),
         cases=f'{record["total_cases"]:,}',
         score=f'{highlight["score"]:.7f}' if highlight else "—",
         winner=_revision(highlight["commit"]) if highlight else "Awaiting a valid result",
         credit=f'<div class="credit">{credit}</div>' if credit else "",
         panel=escape(featured),
-        controls="\n".join(controls),
-        sections="\n".join(sections),
     )
 
 
