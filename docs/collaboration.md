@@ -201,8 +201,11 @@ in batches. The original author needs no PR, experiment tag or additional report
 The **Contribution attribution** check uses trusted dev code to inspect the test
 merge as Git objects. A complete declaration with no unresolved sources passes.
 For a match or citation, check the linked lines and explain any omission.
-The repository owner, distinct from the submitter, must post a fresh PR comment
-using the exact ID and 64-digit digest from the bot. For example,
+[Automatic review](attribution.md#three-stage-review) resolves well-supported
+cases and posts a separate receipt per source. To contest a decision, post
+`/hack-af appeal QID DIGEST` on the PR using the exact line on that receipt.
+For a dispute or an override, the repository owner, distinct from the submitter,
+posts a new unedited comment using the exact ID and digest from the bot.
 
 ```text
 /hack-af attribution Q8184537485 DIGEST rewrites Removed the length cap and penalty for long helices.
@@ -217,7 +220,7 @@ base, head, merge tree or source evidence invalidate earlier approval.
 Only confirmed sources with current public credit permission can appear on
 the board. A later opt-in can unlock an otherwise complete review.
 
-After integration the App checks the owner comments against the actual merge
+After integration the App checks the decision comments against the actual merge
 parents and tree and proposes the decision in a registration PR. See
 [deployment and acceptance](attribution.md). For a manual correction or
 backfill, use [the maintainer decision process](#review-credit). Replace the
