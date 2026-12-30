@@ -57,11 +57,13 @@ jobs:
       fail-fast: false
       matrix:
         number: ${{ fromJSON(needs.select.outputs.numbers) }}
+    # Serialize the project budget without dropping other PRs waiting for review.
     concurrency:
-      group: hack-af-attribution-${{ matrix.number }}
-      cancel-in-progress: false
+      group: hack-af-attribution-budget
+      queue: max
     permissions:
-      contents: read
+      # Only the isolated automation/attribution-budget ref is written.
+      contents: write
       pull-requests: write
       issues: write
       statuses: write
@@ -74,9 +76,10 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
           fetch-depth: 1
-      - name: Check current merge and owner decisions
+      - name: Review source evidence, appeals and owner decisions
         env:
           GH_TOKEN: ${{ github.token }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           ATTRIBUTION_MODE: ${{ vars.HACK_AF_ATTRIBUTION_MODE }}
           PR_NUMBER: ${{ matrix.number }}
         run: python3 -IB tools/attribution_gate.py
