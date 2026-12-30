@@ -159,6 +159,46 @@ After nine failures use a single ideal helix to ensure a continuous chain.
 The search sizes are hand-set runtime limits. Energy scales and torsion mixtures
 are hand-chosen qualitative preferences, with no fitted weights.
 
+## Choosing a complete backbone
+
+Generate five intact chains with the same labels and successive draws from
+one seeded generator. The first chain follows the original single-build path.
+The hypothesis is that a chain which buries nonpolar sites preferentially
+has more plausible packing. Use the existing nonpolar group AILMFVWYC.
+
+Count a contact once for each pair of CA atoms at most 8 angstroms apart
+whose sequence indices differ by at least six. The distance is a hand-set
+neighborhood radius. The gap excludes the nearest turns of a helix.
+If n is chain length, h the number of nonpolar sites and b(i) their 0/1
+indicator, a contact (i,j) contributes n times (b(i) + b(j)) minus 2h.
+Summing gives h times (n - h) times the difference between the two groups'
+mean contact counts per site (nonpolar minus other), when both groups exist.
+An equal increase in both means cancels. A single-class sequence scores zero.
+
+Take the first chain attaining the largest positive sum. If no sum is
+positive, use the first chain. Keep every atom of the chosen chain.
+To disable selection, return the first draw. For a compute-matched test,
+keep all five builds and compare this choice with a median-distance vote.
+
+As a check on the premise, count these contacts on the 420 public AFDB v6
+chains selected in [the table audit](../rules/provenance.md), using the
+[credited development data](../benchmark/ATTRIBUTION.md). Nonpolar sites
+had a higher mean in 384 chains, equal in 16 and lower in 20. This
+observation cannot establish that the rule can rank generated models.
+The choice may favor an incorrect collapsed core or miss exposed nonpolar
+surfaces. It uses five builds and a quadratic contact scan per chain.
+
+This experiment uses the five-draw budget of zhoubay's
+[PR #2](https://github.com/zhoubay/hack-af/pull/2) and replaces its
+distance-map consensus with a sequence-dependent score. It also differs
+from zhoubay's [multiscale consensus](https://github.com/zhoubay/hack-af/commit/4bc36f33c98349448abe42a1d6fc452512a7fbd4)
+and [prefix contact reward](https://github.com/zhoubay/hack-af/commit/18ea93b251ac8f29b6c693ab9ffa00e253f18adf).
+The latter also uses a six-site gap. Here each completed chain is scored
+on its own and the fragment ranking stays unchanged. OpenAI Codex (GPT-6)
+proposed the rule, checked aggregate contacts and wrote the implementation
+and tests for a user-requested independent experiment. No new tables or
+fitted parameters are used.
+
 ## Limitations
 
 Local composition and ideal geometry cannot recover unique long-range contacts.
