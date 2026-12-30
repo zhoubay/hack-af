@@ -109,45 +109,57 @@ class LeaderboardTests(unittest.TestCase):
         self.assertIn("11/12", md)
         self.assertIn("No eligible score", md)
 
-    def test_public_page_preserves_standings_without_private_history(self):
+    def test_tier_rankings_remain_offline_without_public_promotions(self):
         self.measure(self.revision("private-author"), .25)
         self.measure(self.revision(), .5)
         self.measure(self.revision(), .5)
         self.measure(self.revision(), .75, failures=1)
         self.measure(self.revision(), .9, image="b")
         board = leaderboard.build(self.history)
+        md = leaderboard.markdown(board, history._escape)
+        self.assertEqual(md.count("| 1 | ["), 3)
+        self.assertIn("| 3 | [", md)
+        self.assertIn("| Unranked | [", md)
+        self.assertIn("11/12", md)
+        self.assertEqual(md.count("| Rank | Revision |"), 2)
+        self.assertIn("## Extended · 100 cases", md)
+        self.assertIn("`#42`", md)
         page = leaderboard_page.render(board)
-        self.assertEqual(page.count('<th scope="row">#1</th>'), 3)
-        self.assertIn('<th scope="row">#3</th>', page)
-        self.assertIn('<th scope="row">Unranked</th>', page)
-        self.assertIn("11 / 12", page)
-        self.assertEqual(page.count("<table>"), 2)
-        self.assertIn("No results registered for the 100-case tier", page)
+        self.assertIn("No Full promotions", page)
         self.assertIn("Awaiting a valid result", page)
-        self.assertIn('<a href="https://github.com/zhoubay/hack-af/pull/42">#42</a>', page)
+        self.assertNotIn("<table", page)
+        self.assertNotIn("/pull/42", page)
+        for panel in board["tiers"][0]["panels"]:
+            self.assertNotIn(panel["panel"], page)
         for private in ("private-author", "Fixture", "sha256:", "c" * 64, "f" * 64,
                         "b" * 40, board["tip"], "history.html", "contributors.html"):
             self.assertNotIn(private, page)
 
-    def test_links_use_exact_revision_and_public_accounts_across_tiers(self):
+    def test_promotions_use_exact_revision_and_public_accounts_across_tiers(self):
+        other = self.revision("unpublished")
+        other["prs"] = [36]
+        self.measure(other, .4, tier="full")
         row = self.revision("unpublished")
         row["prs"] = [42, 7, 42, 0, -1, True, '3" onclick="bad']
         self.measure(row, .5)
         self.measure(row, .75, tier="extended")
-        other = self.revision("unpublished")
-        other["prs"] = []
-        self.measure(other, .6)
+        self.measure(row, .6, tier="full")
         author = {"login": "ada-dev", "name": "Ada & <Team>"}
         nodes = [{"user": u} for u in (
             author, dict(author, login="ADA-dev"), None, {"login": "bob", "name": None},
             {"login": "cat", "name": "private@example.org"}, {"login": "../bad", "name": "bad"})]
         board = leaderboard.build(self.history)
+        board["promotions"] = [
+            dict(commit=rev["commit"], prs=rev["prs"], panel=rev["evaluations"][-1]["panel"],
+                 score=rev["evaluations"][-1]["score"], base_score=base, delta=delta)
+            for rev, base, delta in ((other, .3, .1), (row, .4, .2))
+        ]
         with patch.object(leaderboard_profiles, "_sources", side_effect=lambda oid: [oid]), \
                 patch.object(leaderboard_profiles.improve_publish, "GitHub") as github:
             api = github.return_value.api
             api.return_value = {"data": {"repository": {
-                "c0": {"oid": row["commit"], "authors": {"nodes": nodes}},
-                "c1": {"oid": other["commit"], "authors": {"nodes": None}}}}}
+                "c0": {"oid": other["commit"], "authors": {"nodes": None}},
+                "c1": {"oid": row["commit"], "authors": {"nodes": nodes}}}}}
             page = leaderboard_page.render(board, github=True)
         api.assert_called_once()
         path, payload = api.call_args.args
@@ -162,7 +174,8 @@ class LeaderboardTests(unittest.TestCase):
             self.assertEqual(page.count(f'href="https://github.com/zhoubay/hack-af/pull/{number}"'), 2)
         for text in ("unpublished", "ADA-dev", "private@example", "../bad", "onclick", "/pull/0", "/pull/-"):
             self.assertNotIn(text, page)
-        self.assertIn('<td class="people">—</td><td class="prs">—</td>', page)
+        self.assertEqual(page.count('href="https://github.com/zhoubay/hack-af/pull/36"'), 1)
+        self.assertEqual(page.count('<td class="people">—</td>'), 1)
 
     def test_sources_exclude_merge_and_prior_history(self):
         oid, parent, side = "1" * 40, "2" * 40, "3" * 40

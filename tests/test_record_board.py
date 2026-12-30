@@ -102,7 +102,9 @@ class RecordBoardTests(unittest.TestCase):
         self.assertIn("&lt;img&gt;", html)
         page = leaderboard_page.render(board)
         self.assertIn('<strong>0.1908349</strong>', page)
-        self.assertIn('id="full" checked', page)
+        self.assertIn("No Full promotions", page)
+        self.assertNotIn("<table", page)
+        self.assertNotIn("0.180917", page)
         self.assertIn(selected["panel"], page)
         self.assertNotIn("@user", page)
         self.assertNotIn("<img>", page)
@@ -122,10 +124,12 @@ class RecordBoardTests(unittest.TestCase):
         with patch("tools.leaderboard_profiles.improve_publish.GitHub") as github:
             page = leaderboard_page.render(leaderboard.build(self.data), github=True)
         github.assert_not_called()
-        for area in (page.split("<fieldset>")[0], page.split("<tbody>")[1]):
-            self.assertIn('href="https://github.com/zhoubay" title="@zhoubay">Bayes Zhou</a>', area)
-            self.assertIn('href="https://github.com/zhoubay/hack-af/pull/27">#27</a>', area)
-            self.assertNotIn("/pull/14", area)
+        card, empty = page.split('<h2 id="promotions-title">Full promotions</h2>')
+        self.assertIn('href="https://github.com/zhoubay" title="@zhoubay">Bayes Zhou</a>', card)
+        self.assertIn('href="https://github.com/zhoubay/hack-af/pull/27">#27</a>', card)
+        self.assertNotIn("/pull/14", page)
+        self.assertNotIn("/pull/27", empty)
+        self.assertIn("No Full promotions", empty)
 
     def test_candidate_snapshot_needs_known_base_and_never_ranks(self):
         self.commit()

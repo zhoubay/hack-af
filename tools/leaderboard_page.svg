@@ -1,0 +1,56 @@
+<svg class="fold" viewBox="0 0 530 260" xmlns="http://www.w3.org/2000/svg" fill="none" aria-hidden="true">
+  <!-- Decorative ribbon. Each turn has a front and a shaded return. -->
+  <defs>
+    <path id="strand" d="M23 156C52 122 90 159 91 201Q93 215 109 211
+      M320 117C354 106 327 42 380 46C441 51 440 145 388 144C339 144 271 124 245 166Q229 193 254 216
+      M449 157C494 147 462 65 506 72"/>
+    <linearGradient id="wire" x2="1" y2=".2">
+      <stop stop-color="#78a3a7"/><stop offset=".5" stop-color="#2e808e"/><stop offset="1" stop-color="#c79857"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#488d9b"/><stop offset=".25" stop-color="#a4d1d1"/>
+      <stop offset=".5" stop-color="#dfefea"/><stop offset=".75" stop-color="#a4d1d1"/>
+      <stop offset="1" stop-color="#488d9b"/>
+    </linearGradient>
+    <linearGradient id="sand" x2="0" y2="1">
+      <stop stop-color="#c69453"/><stop offset=".25" stop-color="#f0d5a1"/>
+      <stop offset=".5" stop-color="#fff5d9"/><stop offset=".75" stop-color="#f0d5a1"/>
+      <stop offset="1" stop-color="#c69453"/>
+    </linearGradient>
+    <linearGradient id="shade" x2="0" y2="1">
+      <stop stop-color="#fff" stop-opacity=".23"/><stop offset=".2" stop-opacity=".07"/>
+      <stop offset=".58" stop-color="#fff" stop-opacity=".19"/><stop offset="1" stop-opacity=".12"/>
+    </linearGradient>
+    <path id="return" d="M-11 35C23 35 -22 -35 12 -35L34 -39C0 -39 45 39 11 39Z"/>
+    <g id="back" stroke="currentColor" stroke-width=".7">
+      <use href="#return" fill="currentColor"/><use href="#return" fill="url(#shade)"/>
+    </g>
+    <path id="thread" d="M23 -37C57 -37 12 37 46 37"/>
+    <g id="face" stroke="currentColor" stroke-width=".7">
+      <path d="M12 -35C46 -35 1 35 35 35L57 39C23 39 68 -39 34 -39Z"/>
+      <g fill="none" stroke-width=".55" opacity=".36">
+        <use href="#thread" x="-6"/><use href="#thread" x="-3"/>
+        <use href="#thread"/><use href="#thread" x="3"/><use href="#thread" x="6"/>
+      </g>
+      <g fill="none" stroke="white" opacity=".75">
+        <use href="#thread" x="-9"/><use href="#thread" x="9"/>
+      </g>
+    </g>
+    <g id="backs"><use href="#back"/><use href="#back" x="46"/><use href="#back" x="92"/><use href="#back" x="138"/></g>
+    <g id="faces"><use href="#face"/><use href="#face" x="46"/><use href="#face" x="92"/><use href="#face" x="138"/></g>
+  </defs>
+  <g stroke="#57868d" opacity=".42" stroke-width=".9">
+    <path d="M50 204H469M117 70H413M154 29V228M394 34V220" stroke-dasharray="3 6"/>
+    <path d="M147 70h14m-7-7v14M387 204h14m-7-7v14M70 104h10m-5-5v10M455 58h10m-5-5v10"/>
+  </g>
+  <use href="#strand" stroke="url(#wire)" stroke-width="5"/>
+  <use href="#strand" stroke="#fff" stroke-width="2.2" opacity=".66" transform="translate(0 -1)"/>
+  <circle cx="23" cy="156" r="4.5" fill="white" stroke="#548a94" stroke-width="2"/>
+  <circle cx="506" cy="72" r="4.5" fill="white" stroke="#ba9357" stroke-width="2"/>
+  <g transform="translate(94 177) rotate(-24)" color="#215c6f" fill="url(#sea)">
+    <use href="#backs"/><use href="#back" x="184"/><use href="#faces"/><use href="#face" x="184"/>
+  </g>
+  <g transform="translate(245 189) rotate(-17) scale(1.11 .757)" color="#a16b37" fill="url(#sand)">
+    <use href="#backs"/><use href="#faces"/>
+  </g>
+</svg>

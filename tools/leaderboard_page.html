@@ -3,118 +3,78 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
 <title>Development leaderboard · hack-af</title>
-<style>
-* { box-sizing: border-box }
-body { margin: 0; background: #f6f8f7; color: #132d33; font: 16px/1.5 system-ui, sans-serif }
-main { width: min(960px, 92%); margin: 0 auto 3rem }
-header, .brand, .record { display: flex; align-items: center; justify-content: space-between }
-header { padding: 1.35rem 0; border-bottom: 1px solid #cedbd8; color: #4e6466; font-size: .875rem }
-.brand { gap: .6rem; font-weight: 750; font-size: 1.2rem; color: #102f34 }
-code, .brand, strong { font-family: ui-monospace, "SFMono-Regular", Consolas, monospace }
-h1 { font-size: clamp(1.8rem, 5vw, 3.2rem); line-height: 1.12; letter-spacing: -.045em; margin: 2.4rem 0 1.5rem }
-main > h2 { font-size: 1.35rem; letter-spacing: -.02em; margin: 1.8rem 0 .2rem }
-p { color: #405a60; margin: 0 0 1rem; font-size: .94rem }
-p + fieldset { margin-top: 0 }
-.record { gap: 1rem; flex-wrap: wrap; background: #10363b; color: #fff; border-radius: 14px; padding: clamp(1.2rem, 4vw, 2.2rem) }
-.record span { display: block; font-weight: 600; color: #c4e3df; margin-bottom: .35rem }
-strong { display: block; font-size: clamp(2.1rem, 6.5vw, 3.6rem); letter-spacing: -.04em; line-height: 1.15; color: #79efd0 }
-.record code { color: #effffc }
-.record small { display: block; margin-top: .4rem; color: #b0cecc }
-a { color: #006957; font-weight: 600; text-underline-offset: .2em; text-decoration-thickness: 1px }
-a:hover, a:focus-visible { text-decoration-thickness: 2px }
-.record > div { min-width: 0 }
-.credit { margin-top: .6rem; color: #b0cecc; overflow-wrap: anywhere }
-.credit > div { max-width: 30rem }
-.credit > div + div, .people > div + div { margin-top: .5rem }
-.credit b, .people b { display: block; font-size: .875em }
-.record a { color: #e2fffa }
-.record span a { color: #79efd0; white-space: nowrap }
-fieldset { margin: 2rem 0 1rem; padding: 0; min-width: 0; border: none }
-input, legend, fieldset h2 { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden }
-label { display: inline-block; padding: .65rem 1rem; cursor: pointer; font-weight: 600; border-radius: 8px; color: #405a60 }
-label span { font-size: .85em; font-weight: 500 }
-label:hover { background: #e5edec }
-input:focus-visible + label { outline: 3px solid #1974bc; outline-offset: 2px }
-input:checked + label { background: #c6f2e5; color: #094f44 }
-section { display: none }
-#full:checked ~ .full, #extended:checked ~ .extended, #quick:checked ~ .quick { display: block }
-.scroll, .empty { margin: 1rem 0; border: 1px solid #d4dfde; border-radius: 12px; background: white; overflow-x: auto }
-.empty { padding: 2rem; text-align: center; color: #506269 }
-table { width: 100%; border-collapse: collapse; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap }
-caption, th, td { padding: 1rem }
-caption, tr > :nth-child(-n+4) { text-align: left }
-.people, .prs { white-space: normal; overflow-wrap: anywhere }
-.prs a { white-space: nowrap }
-caption, thead { font-size: .9rem; color: #405a60 }
-caption code { margin-left: .4rem; color: #1e5551; white-space: nowrap }
-tr { border-top: 1px solid #dce6e4 }
-thead { background: #f2f6f5 }
-thead th { font-weight: 600; padding-block: .7rem }
-tbody th { color: #006957 }
-td[data-label="Mean TM-score"] { font-weight: 650 }
-.promotions tr > :nth-child(4) { text-align: right }
-.promotions thead tr { border-top: 0 }
-.promotions td:last-child { color: #006957; font-weight: 650 }
-footer { color: #4b6065; font-size: .92rem; line-height: 1.65 }
-@media (max-width: 850px) {
-  table, caption, tbody { display: block }
-  thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
-  caption { white-space: normal }
-  tbody tr { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: baseline;
-             row-gap: .9rem; padding: 1rem clamp(.6rem, 3vw, 1.5rem) }
-  th, td { padding: 0; font-size: clamp(.76rem, 3.5vw, 1rem) }
-  tbody th { overflow-wrap: anywhere; grid-column: span 1 }
-  .people { grid-column: span 4; padding: 0 .4rem }
-  tr .prs { text-align: right }
-  .promotions .people { grid-column: span 3 }
-  .promotions .revision { grid-column: span 2; text-align: right }
-  .promotions tr > :nth-child(4) { text-align: left }
-  .promotions td:nth-child(5) { text-align: center }
-  .prs a { white-space: normal }
-  td[data-label] { grid-column: span 2; font-size: clamp(.7rem, 3.3vw, .95rem) }
-  td::before { content: attr(data-label); display: block; color: #506269; font-weight: 400; font-size: .9em }
-}
-@media (max-width: 620px) {
-  header, label, caption { font-size: .8rem }
-  h1 { margin-top: 1.7rem }
-  .record { flex-direction: column; align-items: start; font-size: .9rem }
-  label { padding: .65rem 2% }
-  caption { padding: .9rem 3% }
-}
-</style>
+<style>$css</style>
 </head>
 <body>
-<main>
-<header>
-  <div class="brand">
-    <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
-      <path d="M5 21 11 7 21 25 27 11" fill="none" stroke="#007d69" stroke-width="3"/>
-      <g fill="#007d69"><circle cx="5" cy="21" r="4"/><circle cx="11" cy="7" r="4"/>
-        <circle cx="21" cy="25" r="4"/><circle cx="27" cy="11" r="4"/></g>
-    </svg>
-    hack-af
+<header class="wrap bar">
+  <div class="logo">
+    <svg width="34" height="34" viewBox="0 0 34 34" fill="none" aria-hidden="true">
+      <path d="M4 23 12 8 22 26 30 11" stroke="currentColor" stroke-width="3"/>
+      <g fill="currentColor"><circle cx="4" cy="23" r="4"/><circle cx="12" cy="8" r="4"/>
+        <circle cx="22" cy="26" r="4"/></g><circle cx="30" cy="11" r="4" fill="#ce9a53"/>
+    </svg>hack-af
   </div>
-  <div>dev · $snapshot</div>
+  <span class="branch">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18" r="3"/>
+      <circle cx="17" cy="6" r="3"/><path d="M6 15V3m0 12c0-5 11 0 11-6"/></svg>
+    dev $snapshot
+  </span>
+  <button id="help" aria-haspopup="dialog" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/>
+      <path d="M12 11v5M12 7.5v.2"/></svg>Scoring guide
+  </button>
+  <a class="pill" href="https://github.com/$project">GitHub
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg>
+  </a>
 </header>
-<h1>Development leaderboard</h1>
-<div class="record">
-  <div><span>$score_label · $cases cases</span><strong>$score</strong>$change</div>
-  <div><span>$revision_label</span>$winner<small>$panel</small>$credit</div>
-</div>
-$promotions
-<fieldset>
-  <legend>Choose a development tier</legend>
-  $controls
-  $sections
-</fieldset>
-<footer>
-  Each configuration ranks integrated revisions by mean fixed-residue TM-score.
-  Higher scores win. All predictions must be valid to rank.
-  Reviewed method sources link to the original Quick requests. Only the promoted implementation earns a Full score.
-  PR and request links may require repository access.
-  After a predictor merges into <code>dev</code>, GitHub Actions verifies its Full report and updates the standings.
-</footer>
+<main>
+  <div class="hero">
+    <div class="wrap">
+      $ribbon
+      <h1>Development leaderboard</h1>
+      <p class="tagline">Protein structure prediction · Public development set</p>
+      <div id="highlight">
+        <details>
+          <summary>$revision_label<span class="extra"> · $cases cases</span> · $score_label</summary>
+          <div class="metadata">$winner · <code>$panel</code>$credit</div>
+        </details>
+        <div class="score"><strong>$score</strong>$change</div>
+      </div>
+    </div>
+  </div>
+  <section class="wrap" id="promotions" aria-labelledby="promotions-title">
+    <div class="toolbar">
+      <div>
+        <h2 id="promotions-title">Full promotions</h2>
+        <p>Mean TM-score ↑ · $cases cases<span class="extra"> · Newest first</span></p>
+      </div>
+      <button id="export" aria-label="Download Full promotions as CSV" title="Download Full promotions as CSV" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+        <span>Download CSV</span>
+      </button>
+    </div>
+    $promotions
+  </section>
 </main>
+<footer class="wrap">
+  <span>hack-af · dev $snapshot</span>
+  <span>Public development results · PR links may require repository access</span>
+</footer>
+<dialog aria-labelledby="guide">
+  <h2 id="guide">Scoring guide</h2>
+  <p>These results measure protein structure prediction on a public development set.
+    They do not measure performance on a blind test.</p>
+  <p><b>Full promotions</b> compare a candidate with its base in the same 1,000-case run.
+    The change is the difference in mean fixed-residue TM-score. Higher is better.</p>
+  <p>Both sets of predictions must be fully valid, and the candidate must improve on its own base.
+    Different runner or scorer versions can affect scores across runs.</p>
+  <p><b>Credits.</b> Reviewed method sources link to the original Quick requests.
+    Only the promoted implementation earns a Full score. A dash means no contributor is listed.</p>
+  <p>After a predictor merges into <code>dev</code>, GitHub Actions verifies its Full report and updates the standings.</p>
+  <form method="dialog"><button class="pill">Close</button></form>
+</dialog>
+<script type="module">$script</script>
 </body>
 </html>

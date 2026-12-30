@@ -1,4 +1,4 @@
-"""The public promotion history is chronological. Ranks stay within panels."""
+"""Only registered Full promotions appear in the public table, newest first."""
 from copy import deepcopy
 import unittest
 from unittest.mock import patch
@@ -26,12 +26,11 @@ class PromotionPageTests(unittest.TestCase):
             ],
         }
 
-    def test_latest_paired_result_is_separate_from_panel_ranks(self):
+    def test_latest_paired_result_and_one_chronological_table(self):
         original = deepcopy(self.board)
         page = leaderboard_page.render(self.board)
         self.assertEqual(self.board, original)
-        header, tables = page.split("<fieldset>")
-        card, promotions = header.split('<h2 id="promotions-title">')
+        card, promotions = page.split('<h2 id="promotions-title">Full promotions</h2>')
         self.assertIn("Latest registered Full promotion", card)
         self.assertIn('href="https://github.com/zhoubay/hack-af/pull/35"', card)
         self.assertIn("<strong>0.2300000</strong>", card)
@@ -39,16 +38,18 @@ class PromotionPageTests(unittest.TestCase):
         self.assertIn("<code>353535353535</code>", card)
         self.assertIn("<code>aaaaaaaaaaaa</code>", card)
         self.assertNotIn("Best mean", card)
-        self.assertNotIn("/pull/27", header)
+        self.assertNotIn("/pull/27", page)
+        self.assertEqual(page.count("<table"), 1)
+        self.assertEqual(promotions.count('<th scope="row">'), 2)
         self.assertLess(promotions.index("/pull/35"), promotions.index("/pull/28"))
         self.assertIn('data-label="Base">0.2200000', promotions)
         self.assertIn('data-label="Candidate">0.2300000', promotions)
         self.assertIn('data-label="Δ vs base">+0.0100000', promotions)
         self.assertIn('data-label="Δ vs base">+0.0400000', promotions)
-        self.assertNotIn("Rank</th>", promotions)
-        self.assertLess(tables.index("Latest promotion"), tables.index("Initial reference"))
-        self.assertEqual(tables.count('<th scope="row">#1</th>'), 3)
-        self.assertIn("/pull/27", tables)
+        self.assertEqual(promotions.count("1,000 / 1,000"), 2)
+        for removed in ("Rank</th>", "<fieldset", "<select", "Rankings by configuration",
+                        "View ranking", 'id="rankings"', 'name="tier"', "showRankings("):
+            self.assertNotIn(removed, page)
 
     def test_credits_use_only_public_profiles_and_valid_links(self):
         row = self.board["promotions"][-1]
@@ -57,8 +58,8 @@ class PromotionPageTests(unittest.TestCase):
                                     {"login": "safe", "name": "A & B"}]}
         with patch.object(leaderboard_profiles, "load", return_value=profiles):
             page = leaderboard_page.render(self.board)
-        self.assertEqual(page.count('href="https://github.com/dev"'), 3)
-        self.assertEqual(page.count("A &amp; B"), 3)
+        self.assertEqual(page.count('href="https://github.com/dev"'), 2)
+        self.assertEqual(page.count("A &amp; B"), 2)
         for value in ("private Git author", "dev@example.com", "/pull/True", "/pull/-1", "<script>"):
             self.assertNotIn(value, page)
 
@@ -68,6 +69,35 @@ class PromotionPageTests(unittest.TestCase):
         self.assertEqual(page, leaderboard_page.render(dict(self.board, promotions=[])))
         self.assertIn("Best mean TM-score", page)
         self.assertIn("<strong>0.2100000</strong>", page)
-        self.assertIn("/pull/27", page.split("<fieldset>")[0])
+        self.assertEqual(page.count("/pull/27"), 1)
         self.assertNotIn("Latest registered Full promotion", page)
-        self.assertIn("Featured configuration", page)
+        self.assertIn('<h2 id="promotions-title">Full promotions</h2>', page)
+        self.assertIn("No Full promotions", page)
+        self.assertNotIn("<table", page)
+        self.assertNotIn("/pull/28", page)
+        self.assertNotIn("/pull/35", page)
+
+    def test_ties_and_incomplete_measurements_do_not_create_promotions(self):
+        before = leaderboard_page.render(self.board)
+        panels = self.board["tiers"][0]["panels"]
+        panels[-1]["rows"] += [
+            dict(_row(36, .23), rank=1),
+            dict(_row(37, .99), rank=None, valid_cases=999),
+        ]
+        panels.append({"panel": "incomplete", "rows": [dict(_row(38, .85), rank=None, valid_cases=997)]})
+        self.assertEqual(leaderboard_page.render(self.board), before)
+
+    def test_public_controls_use_only_escaped_display_fields(self):
+        name = 'panel"><img src=x>'
+        self.board["promotions"][-1]["panel"] = name
+        self.board["tiers"][0]["panels"][-1]["panel"] = name
+        page = leaderboard_page.render(self.board)
+        self.assertEqual(page.count('<code>panel&quot;&gt;&lt;img src=x&gt;</code>'), 2)
+        self.assertNotIn("<img", page)
+        self.assertNotIn("private Git author", page)
+        self.assertNotIn(self.board["promotions"][-1]["commit"], page)
+        self.assertNotIn('src="http', page)
+        self.assertNotIn("innerHTML", page)
+        self.assertEqual(page.count('aria-controls="details-'), 2)
+        self.assertIn('id="details-0"', page)
+        self.assertIn('id="details-1"', page)
