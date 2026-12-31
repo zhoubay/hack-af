@@ -5,9 +5,9 @@
       "id": "R001",
       "name": "Choose local labels and contiguous segments",
       "when": "Assign H, E or C labels before placing the backbone.",
-      "basis": "Phase 2 pilot and BNSWT's uncapped helix objective, cited in RULES.md under Secondary structure. Use the existing nonpolar windows and first-pass helix coverage to decide when to decode again, bridge an interruption or separate distinct nonpolar spans. See Helix continuity by nonpolar span count in RULES.md.",
+      "basis": "Phase 2 pilot and BNSWT's uncapped helix objective, cited in RULES.md under Secondary structure. Use the existing nonpolar windows and first-pass helix coverage to decide when to decode again, bridge an interruption or separate distinct nonpolar spans. Extend the ends of long runs once as described in Local boundary extension after segment revision.",
       "limits": "Bridges can erase real turns and strands. Splitting can interrupt real helices. The gates reflect public development feedback and cases may overlap the counts sample.",
-      "code": {"predict.py": ["AA", "secondary", "hydrophobic_core", "refine_helices", "revise_segments", "decode"]},
+      "code": {"predict.py": ["AA", "secondary", "hydrophobic_core", "refine_helices", "revise_segments", "decode", "extend_helix_ends"]},
       "depends_on": [],
       "tables": [
         {

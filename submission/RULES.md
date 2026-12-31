@@ -133,6 +133,28 @@ Choices were informed by public feedback. No fit to case identity,
 external sequence data, learned weights or new reference tables enter
 prediction.
 
+### Local boundary extension after segment revision
+
+After all corrections above, read the resulting labels once. For each
+maximal H run of at least 18 sites, extend each end by at most two
+consecutive C sites. Stop that end at a proline, a non-C label or the
+chain edge. Use the original labels for all decisions. Two extensions can
+meet, but a newly joined run cannot trigger another extension.
+
+The hypothesis is that hard segment boundaries can put a random turn too
+close to an otherwise regular stretch. The length threshold is three
+times the existing six-site minimum. The two-site margin matches the
+decoder's minimum gap. Both are hand-chosen heuristics. This correction
+can remove a real turn, including a gap created by the earlier multi-core
+rule, and can change the placement of all following blocks.
+
+OpenAI Codex proposed and tested this rule on the public development
+panel at the user's request. It builds on the decoder in #42 and the
+corrections in #59 and #66. Screening favored both ends over either end
+alone and led to dropping a provisional restriction on the number of
+marked cores. This is development-set selection. The predictor uses no
+case IDs, extra tables, fitted weights, new data or extra sampling budget.
+
 ## Geometry and search
 
 For the three helical torsion states (indices 0 through 2), use a
