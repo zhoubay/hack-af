@@ -2,6 +2,7 @@
 import argparse
 import json
 from pathlib import Path
+import re
 
 import numpy as np
 
@@ -29,7 +30,22 @@ def secondary(sequence):
     e = np.convolve(odds[1], [0.2, 0.6, 0.2], 'same')
     helix = h - 0.02 - 0.25*np.maximum(e, 0)
     strand = e - 0.15 - 0.32*np.maximum(h, 0)
-    return revise_segments(sequence, helix, strand)
+    labels = revise_segments(sequence, helix, strand)
+    return extend_helix_ends(sequence, labels)
+
+
+def extend_helix_ends(sequence, labels):
+    """Allow up to two adjacent coil sites at either end of a long H run."""
+    result = list(labels)
+    # Scan the input once. A new join must not trigger a second extension.
+    for run in re.finditer('H{18,}', labels):
+        for i, step in ((run.start() - 1, -1), (run.end(), 1)):
+            for _ in range(2):
+                if not 0 <= i < len(labels) or labels[i] != 'C' or sequence[i] == 'P':
+                    break
+                result[i] = 'H'
+                i += step
+    return ''.join(result)
 
 
 def hydrophobic_core(sequence):
