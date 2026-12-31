@@ -7,7 +7,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from textwrap import dedent
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
 SOURCE = (WORKFLOWS / "promotion-integrity-probe.yml").read_text(encoding="utf-8")
@@ -52,8 +52,9 @@ class IntegrityTests(unittest.TestCase):
             TREE: dict(sha=NEW, truncated=False, tree=self.after),
         }
 
-    def check(self, states=(), error=None, *, publish=True, late=None):
+    def check(self, states=(), error=None, *, publish=True, late=None, initial=None, waits=()):
         writes, reads = [], []
+        replies = {path: iter(rows) for path, rows in (initial or {}).items()}
         self.summary.write_text("")
 
         def fake(cmd, *, timeout, stdin):
@@ -74,21 +75,23 @@ class IntegrityTests(unittest.TestCase):
             self.assertIn(path, self.data)
             self.assertEqual(cmd[3:], ["--paginate", "--slurp"] if path == PULLS else [])
             reads.append(path)
-            response = json.dumps(self.data[path])
+            row = next(replies[path], self.data[path]) if path in replies else self.data[path]
+            response = json.dumps(row)
             if path == TREE and late:
                 late()
             return response
 
         env = dict(self.env, PUBLISH=str(publish).lower())
         with patch.dict(os.environ, env, clear=True), patch("subprocess.check_output", side_effect=fake), \
-                patch("time.sleep"):
+                patch("time.sleep") as sleep:
             if error:
                 with self.assertRaisesRegex(ValueError, error):
                     exec(SCRIPT, {})
             else:
                 exec(SCRIPT, {})
-                self.assertEqual(reads.count(PULLS), 2)
+                self.assertEqual(reads.count(PULLS), 2 + len(waits))
                 self.assertEqual(reads.count("git/commits/" + MERGE), 2)
+        self.assertEqual(sleep.call_args_list, [call(delay) for delay in waits])
         self.assertEqual(writes, list(states))
         return self.summary.read_text(encoding="utf-8")
 
@@ -140,6 +143,38 @@ class IntegrityTests(unittest.TestCase):
         self.data[RUN]["event"] = "workflow_dispatch"
         self.check(error="PR comparison")
 
+    def test_discovery_refreshes_the_listing_and_test_merge(self):
+        self.data["git/commits/" + OTHER] = dict(sha=OTHER, parents=[dict(sha=BASE), dict(sha=OLD)])
+        # The listing lags one push, then GitHub computes the new merge, then
+        # still serves the previous merge once. Only the last attempt is valid.
+        initial = {PULLS: [self.data[PULLS][:1]],
+                   "pulls/27": [dict(self.pr, mergeable=None, merge_commit_sha=None),
+                                dict(self.pr, merge_commit_sha=OTHER)]}
+        result = self.check(("pending", "success"), initial=initial, waits=(2, 4, 8))
+        self.assertIn(MERGE, result)
+        self.assertNotIn(OTHER, result)
+        self.assertIn("Maintenance", self.check(publish=False, initial={PULLS: [self.data[PULLS][:1]]}, waits=(2,)))
+
+    def test_discovery_stops_after_three_retries_without_writing(self):
+        for obj, key, value, error in (
+            (self.data, PULLS, [[]], "exactly one"),
+            (self.pr, "mergeable", None, "No current"),
+            (self.pr, "merge_commit_sha", None, "No current"),
+            (self.data["git/commits/" + MERGE], "parents", [{"sha": BASE}, {"sha": OTHER}], "Outdated"),
+            (self.data["git/commits/" + MERGE], "parents", [{"sha": HEAD}, {"sha": BASE}], "Outdated"),
+        ):
+            with self.subTest(key=key), patch.dict(obj, {key: value}):
+                self.check(error=error, waits=(2, 4, 8))
+
+    def test_discovery_never_switches_pr_or_ignores_a_moved_base(self):
+        pending = dict(self.pr, mergeable=None, merge_commit_sha=None)
+        replacement = [[dict(number=28, head=dict(sha=HEAD))]]
+        for listing in (replacement, [[]]):
+            self.check(error="PR changed", waits=(2,),
+                       initial={PULLS: [self.data[PULLS], listing], "pulls/27": [pending]})
+        self.data[REF]["object"]["sha"] = OTHER
+        self.check(error="dev moved", initial={"pulls/27": [pending]})
+
     def test_mixed_reports_paths_including_deletions_and_mode_changes(self):
         for name in ("submission", ".github/workflows", "tools", "benchmark"):
             self.change(name)
@@ -152,12 +187,35 @@ class IntegrityTests(unittest.TestCase):
         self.assertNotIn("\n::warning::", result)
 
     def test_each_protected_root_blocks_a_mixed_change(self):
-        self.change("submission")
-        for path in (".github/workflows", "tools", "benchmark", "benchmark.sha256", "Makefile"):
-            with self.subTest(path=path):
-                self.change(path)
-                self.assertIn(path, self.check(("pending", "failure"), "Split"))
-                next(row for row in self.after if row["path"] == path)["sha"] = "1" * 40
+        self.before.extend(entry(p, directory=True) for p in ("records/experiments", "records/rounds"))
+        for source in ("submission", "records/experiments", "records/rounds"):
+            for path in (".github/workflows", "tools", "benchmark", "benchmark.sha256", "Makefile"):
+                with self.subTest(source=source, path=path):
+                    self.after[:] = deepcopy(self.before)
+                    self.change(source)
+                    self.change(path)
+                    result = self.check(("pending", "failure"), "Split")
+                    self.assertIn(source + "/", result)
+                    self.assertIn(path, result)
+
+    def test_optional_record_trees_include_first_addition_and_last_deletion(self):
+        baseline = deepcopy(self.before)
+        for name in ("records/experiments", "records/rounds"):
+            for tree in (self.before, self.after):
+                with self.subTest(name=name, adding=tree is self.after):
+                    self.before[:] = deepcopy(baseline)
+                    self.after[:] = deepcopy(baseline)
+                    tree.append(entry(name, directory=True))
+                    result = self.check(("pending", "success"))
+                    self.assertIn(name, result)
+                    self.assertNotIn("Maintenance", result)
+                    self.change("tools")
+                    self.assertIn(name, self.check(error="Split", publish=False))
+
+    def test_other_records_do_not_expand_the_protected_scope(self):
+        self.after.extend(entry(p, directory=True) for p in ("records", "records/credits", "records/experiments-old"))
+        self.change("tools")
+        self.assertIn("Maintenance", self.check(("pending", "success")))
 
     def test_wrong_run_or_ambiguous_pr_never_writes(self):
         for obj, key, value, error in (
@@ -171,16 +229,14 @@ class IntegrityTests(unittest.TestCase):
             (self.data[WORKFLOW], "state", "disabled_manually", "PR comparison"),
             (self.data[RUN], "head_branch", "other", "does not match"),
             (self.data[RUN], "head_repository", {"id": 2}, "does not match"),
-            (self.data, PULLS, [[]], "exactly one"),
             (self.data, PULLS, self.data[PULLS] * 2, "exactly one"),
-            (self.pr, "mergeable", None, "No current"),
             (self.pr, "mergeable", False, "No current"),
             (self.pr, "state", "closed", "PR changed"),
             (self.pr["base"], "ref", "main", "PR changed"),
             (self.pr["base"]["repo"], "id", 2, "PR changed"),
             (self.pr["head"], "sha", OTHER, "PR changed"),
             (self.data[REF]["object"], "sha", OTHER, "dev moved"),
-            (self.data["git/commits/" + MERGE], "parents", [{"sha": HEAD}, {"sha": BASE}], "Outdated"),
+            (self.data["git/commits/" + MERGE], "parents", [], "Outdated"),
         ):
             with self.subTest(key=key), patch.dict(obj, {key: value}):
                 self.check(error=error)
@@ -188,11 +244,14 @@ class IntegrityTests(unittest.TestCase):
     def test_stale_before_publication_leaves_no_final_status(self):
         self.data["git/commits/" + OTHER] = dict(self.data["git/commits/" + MERGE], sha=OTHER)
         for obj, key, value, error in (
+            (self.data, PULLS, [[]], "exactly one"),
             (self.data, PULLS, self.data[PULLS] * 2, "exactly one"),
+            (self.pr, "mergeable", None, "No current"),
             (self.pr, "state", "closed", "PR changed"),
             (self.pr["head"], "sha", OTHER, "PR changed"),
             (self.pr, "merge_commit_sha", OTHER, "test merge changed"),
             (self.data[REF]["object"], "sha", OTHER, "dev moved"),
+            (self.data["git/commits/" + MERGE], "parents", [{"sha": BASE}, {"sha": OTHER}], "Outdated"),
             (self.data["git/commits/" + MERGE], "parents", [], "Outdated"),
         ):
             with self.subTest(key=key), patch.dict(obj, {}):

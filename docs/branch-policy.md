@@ -100,6 +100,20 @@ Git trees against live `dev` and lists protected paths for mixed changes.
 The probe has read permissions only. The existing integrity workflow
 remains the sole writer of `Trusted promotion workflow`.
 
+While locating the PR, the probe waits 2, 4 and 8 seconds between attempts
+if the listing has no match, the merge is pending or its parents are stale.
+Each attempt refreshes the listing and checks live `dev`. Once the probe
+finds a PR, it cannot switch to another. Ambiguous matches, a changed
+source, conflicts and a moved base stop the check. The final verification
+must see the same PR, merge and tree immediately.
+
+The probe also checks the experiment and round records covered by
+[#77](https://github.com/zhoubay/hack-af/pull/77). Changes to `submission/`,
+`records/experiments/` or `records/rounds/` must stay separate from workflow
+and evaluator changes. Adding or removing either record directory counts.
+Other records, including `records/credits/`, do not trigger this rule.
+The comparison workflow still determines which evaluations run.
+
 1. Once the probe is on the default branch, use the project App to open a
    maintenance PR against `dev`, then push a second commit. For each head,
    match the automatic comparison run ID, PR number, head, live base and test
