@@ -92,14 +92,26 @@ def _metadata(repo, oid, parents):
             "prs": list(prs)}
 
 
+def _integration_pr(record):
+    """Use only this integration's own merge or squash subject for a round receipt."""
+    if len(record["parents"]) == 2:
+        match = re.match(r"Merge pull request #([1-9][0-9]{0,9})(?: |$)", record["subject"])
+    elif len(record["parents"]) == 1:
+        match = re.search(r" \(#([1-9][0-9]{0,9})\)$", record["subject"])
+    else:
+        return []
+    return [int(match[1])] if match else []
+
+
 def metadata(repo: Path, oid: str) -> dict:
     oid = revisions.commit(repo, oid)
     parents = revisions.parents(repo, oid)
     result = _metadata(repo, oid, parents)
     if source := promotion_archive(repo, oid, parents):
         archived = _metadata(repo, source, revisions.parents(repo, source))
-        # Only the integrating PR can supply the paired promotion receipt.
-        # Preserve the source separately for display, even on a squash merge.
-        result["experiment_prs"] = archived["prs"]
+        # The PR description, trailers and side history can refer to other work.
+        result["prs"] = _integration_pr(result)
+        result["experiment_merge"] = source
+        result["experiment_prs"] = _integration_pr(archived)
         result["contributors"] = list(dict.fromkeys(result["contributors"] + archived["contributors"]))
     return result

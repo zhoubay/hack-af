@@ -174,8 +174,9 @@ pass `--tier quick` to both plan and start. The lower-level `improve`
 command also supports `--tier extended` for 100 cases.
 
 The commands above keep results local. Only with publication permission,
-include `--auto-pr` in both plan and start for GitHub preflight. This option
-requires Full. **A qualifying change
+include `--auto-pr` in both plan and start. Both commands verify the open
+round on the pinned `dev` before GitHub preflight. This option requires Full.
+**A qualifying change
 may be published as soon as verification finishes.** Step 5 describes what
 GitHub receives and the conditions for publication. For manual review first,
 leave off `--auto-pr` and use steps 4 and 5 later.

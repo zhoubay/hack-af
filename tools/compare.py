@@ -59,8 +59,12 @@ def prepare(repo, base, candidate, temp, head=None, measurement=False):
         sources[side] = {"commit": oid, "catalog_sha256": rules.catalog_digest(folder),
                          "submission_sha256": receipt["submission_sha256"],
                          "archive_sha256": receipt["archive_sha256"]}
+    inherited = False
+    if (plan and plan["kind"] == "experiment" and sources["candidate"]["catalog_sha256"]
+            and sources["candidate"]["catalog_sha256"] != sources["base"]["catalog_sha256"]):
+        inherited = rounds.inherited_catalog(repo, dev, snapshots["candidate"], commits["base"])
     result = {"sources": sources, "candidate_parents": parents,
-              "rules": rules.diff(temp / "base", temp / "candidate")}
+              "rules": rules.diff(temp / "base", temp / "candidate", inherited_catalog=inherited)}
     if plan:
         result["round"] = plan
         if head is None:

@@ -127,13 +127,15 @@ def source(client, pr_number, proposal, commits):
     require(row["base_commit"] in commits, "Unknown development baseline")
     require(pr["head"]["ref"] == "harbor/" + row["candidate_commit"], "PR candidate changed")
     head = pr["head"]["sha"]
-    if pr["body"].startswith("Archive [experiment "):
+    archive_lines = [line for line in pr["body"].splitlines() if line.startswith("Archive [experiment ")]
+    if archive_lines:
         # Previously the branch tip was the reviewed candidate itself. A round
         # archive has its own immutable head. Bind both IDs in the staged pin.
         require(head != row["candidate_commit"], "Expected an archive PR")
         repo = pr["head"]["repo"]["full_name"]
         require(re.fullmatch(improve_publish._LOGIN + "/hack-af", repo), "Unexpected source repository")
-        line = pr["body"].splitlines()[0]
+        require(len(archive_lines) == 1, "Expected a single experiment archive link")
+        line, = archive_lines
         pointer = re.search(r"/tree/([0-9a-f]{40})/", line)
         require(pointer, "Missing original archive link")
         original = pointer[1]

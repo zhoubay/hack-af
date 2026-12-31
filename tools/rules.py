@@ -182,9 +182,9 @@ def changes(old: dict | None, new: dict) -> dict:
     }
 
 
-def diff(base: Path, candidate: Path) -> dict:
+def diff(base: Path, candidate: Path, *, inherited_catalog=False) -> dict:
     """Compare validated snapshots, including changes to directly named symbols."""
-    inherited = catalog_digest(candidate) == catalog_digest(base)
+    inherited = inherited_catalog or catalog_digest(candidate) == catalog_digest(base)
     return changes(validate(base, allow_stale=True) or None,
                    validate(candidate, allow_stale=inherited))
 

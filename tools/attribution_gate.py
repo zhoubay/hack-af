@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
@@ -16,7 +17,7 @@ if __name__ == "__main__":
 
 from tools import (attempts, attribution_auto as auto, attribution_review, attribution_signals,
                    cloud_queue, cloud_quota, cloud_task, experiment_archive,
-                   improve_publish, improve_review, open_credit, quick_experiments)
+                   improve_publish, improve_review, open_credit, quick_experiments, revisions, rounds)
 from tools.attempts import number, require
 from tools.cloud_client import PROJECT
 from tools.improve_contract import _oid
@@ -29,14 +30,31 @@ COMMAND = "/hack-af attribution"
 KINDS = (*open_credit.ADOPTION, "independent", "unrelated")
 
 
+def _integration(repo, base, merge):
+    """Return an exact patch digest and any verified archive path independently."""
+    paths = ()
+    archive = None
+    try:
+        require(_oid(base) and _oid(merge), "Expected full commit IDs")
+        if rounds.changed(repo, base, merge, rounds.ROUNDS):
+            require(revisions.parents(repo, merge)[:1] == [base], "Expected the exact integration base")
+            plan = rounds.review(repo, base, merge, require_promotion=True)
+            require(plan and plan["kind"] == "promotion", "Expected a verified promotion")
+            archive = rounds.experiment_path(plan["experiment"])
+            cloud_task.validate_program(repo, cloud_task._tree(repo, merge).get(b"submission"))
+            # Only the validated promotion marker is outside the original Quick patch.
+            paths = ("submission",)
+        else:
+            cloud_task.validate(repo, base, merge)
+    except (ValueError, subprocess.CalledProcessError):
+        # Outside the bounded Quick file scope. Keep all cross-version matches for review.
+        return None, archive
+    return sha256(improve_review.patch_bytes(repo, base, merge, *paths)).hexdigest(), archive
+
+
 def integration_patch(repo, base, merge):
     """A dev sync can change the head without changing a single byte of the Quick patch."""
-    try:
-        cloud_task.validate(repo, base, merge)
-    except ValueError:
-        # Outside the bounded Quick file scope. Keep all cross-version matches for review.
-        return None
-    return sha256(improve_review.patch_bytes(repo, base, merge)).hexdigest()
+    return _integration(repo, base, merge)[0]
 
 
 def _same_submission(pr, row):
@@ -48,6 +66,8 @@ def identify_own(client, pr, records):
     """Resolve a withheld account only for an exact head or patch. Never store or print names."""
     result = []
     for row in records:
+        if row["id"] in pr.get("attribution_late", ()):
+            continue
         if _same_submission(pr, row) and not row["author_id"]:
             cid = int(row["id"][1:])
             request = client.api(f"{API}/issues/comments/{cid}")
@@ -124,6 +144,9 @@ def evaluate(pr, comments, records, matches, owner_id):
     if not valid:
         pending.append("Add a complete attribution declaration to the PR description.")
     for qid in sorted(set(matches) | cited):
+        if qid in pr.get("attribution_late", ()):
+            pending.append(f"{qid} used a dev revision that already contained the submitted experiment.")
+            continue
         row = indexed.get(qid)
         if row is None:
             pending.append(f"{qid} needs a verified Quick record. Check the ID or request an import.")
@@ -271,8 +294,19 @@ class _StaleMerge(ValueError):
     """GitHub has not yet published a matching test merge for the current dev."""
 
 
+def _later_sources(work, archive, records, relevant, present):
+    """A reviewed Quick base that contains this immutable archive cannot be its source."""
+    bases = {r["base_commit"] for r in records if r["id"] in relevant}
+    require(all(_oid(oid) for oid in bases), "Verify the reviewed Quick bases")
+    # Batch only cited or matching bases. Never take fetch targets from PR text.
+    if missing := bases - present:
+        experiment_archive._remote(work, None, "fetch", "--depth=1", *sorted(missing))
+    late = {oid for oid in bases if rounds.trees(work, oid, archive)}
+    return {r["id"] for r in records if r["base_commit"] in late}
+
+
 def _inspect(work, pr, records):
-    """Import only the upstream test merge into a disposable bare repo with no working tree."""
+    """Inspect the upstream test merge and trusted baseline pins in a disposable bare repo."""
     base, head, merge = pr["base"]["sha"], pr["head"]["sha"], pr["merge_commit_sha"]
     _git(work, "init", "--bare", "--quiet", "--template=")
     experiment_archive._remote(work, None, "fetch", "--depth=2", f"refs/pull/{pr['number']}/merge")
@@ -286,10 +320,25 @@ def _inspect(work, pr, records):
     trees = [_git(work, "rev-parse", oid + ":submission") for oid in (base, merge)]
     if trees[0] == trees[1]:
         return None
-    pr["attribution_patch"] = integration_patch(work, base, merge)
-    pr["attribution_signals"] = attribution_signals.collect(
-        work, base, merge, records, cited=_declarations(pr.get("body"))[1])
-    return attribution_review.matches(work, base, merge, records)
+    present = {base}
+    if rounds.changed(work, base, merge, rounds.ROUNDS):
+        # A depth-two merge lacks the opening commit. Fetch only the pin from
+        # the trusted base, never a ref or revision supplied by the candidate.
+        _, frozen = rounds.open_record(work, base)
+        experiment_archive._remote(work, None, "fetch", "--depth=1", frozen["base"])
+        require(_git(work, "rev-parse", "FETCH_HEAD").decode().strip() == frozen["base"],
+                "Verify the round opening commit")
+        present.add(frozen["base"])
+    pr["attribution_patch"], archive = _integration(work, base, merge)
+    cited = _declarations(pr.get("body"))[1]
+    hits = attribution_review.matches(work, base, merge, records)
+    if archive:
+        late = _later_sources(work, archive, records, set(hits) | cited, present)
+        pr["attribution_late"] = sorted(late)
+        hits = {qid: evidence for qid, evidence in hits.items() if qid not in late}
+        records = [r for r in records if r["id"] not in late]
+    pr["attribution_signals"] = attribution_signals.collect(work, base, merge, records, cited=cited)
+    return hits
 
 
 def _same_proposal(pr, other):

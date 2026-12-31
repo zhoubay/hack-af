@@ -87,11 +87,27 @@ def reviewed_roles(row):
             if re.fullmatch(r"Q[1-9][0-9]{0,18}", quick):
                 yield "Method source", method, f"https://github.com/{PROJECT}/issues/{SPONSOR_ISSUE}#issuecomment-{quick[1:]}"
         yield "Implementation", credit["implementation"], None
+        if "integration" in credit:
+            yield "Integration", credit["integration"], None
+
+
+def experiment_link(row, source):
+    """Offline builds can identify the implementation without guessing a GitHub login."""
+    prs = row.get("experiment_prs", [])
+    if len(prs) == 1 and type(prs[0]) is int and prs[0] > 0:
+        return f"experiment #{prs[0]}", f"https://github.com/{PROJECT}/pull/{prs[0]}"
+    if not re.fullmatch("[0-9a-f]{40}", source):
+        raise ValueError("Expected a verified experiment commit")
+    return f"experiment {source[:12]}", f"https://github.com/{PROJECT}/commit/{source}"
 
 
 def _people(row, escape_cell):
     lines, credited = [], set()
     for role, person, url in reviewed_roles(row):
+        if source := person.get("experiment_merge"):
+            label, link = experiment_link(row, source)
+            lines.append(f"**{role}** [{label}]({link}) · {escape_cell(person['reason'])}")
+            continue
         credited.add(person["contributor"].casefold())
         link = f" ([{person['quick']}]({url}))" if url else ""
         lines.append(f"**{role}** {escape_cell(person['contributor'])} · {escape_cell(person['reason'])}{link}")

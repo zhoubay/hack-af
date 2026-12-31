@@ -152,6 +152,13 @@ class RelayTests(unittest.TestCase):
         api = self.api
         self.api = lambda path: commit if path == f"repos/{repo}/git/commits/{head}" else api(path)
         first = self.stage()
+        self.pr["body"] = "Attribution: independent\r\n\r\n" + self.pr["body"]
+        self.assertEqual(self.stage()["sha256"], first["sha256"])
+        with patch.dict(self.pr, body=line + "\n" + self.pr["body"]), self.assertRaisesRegex(ValueError, "single"):
+            self.stage()
+        with patch.dict(self.pr, body=self.pr["body"].replace("round 000001", "round 000002")), \
+                self.assertRaisesRegex(ValueError, "archive changed"):
+            self.stage()
         self.pr["head"]["sha"] = "e"*40
         with self.assertRaisesRegex(ValueError, "Source changed"):
             self.stage(first["sha256"])

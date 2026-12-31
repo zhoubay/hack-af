@@ -257,15 +257,21 @@ final PR tip and actual two-parent integration on dev.
 ```
 
 The source reason describes the original method. The target reason describes
-the PR author's implementation. Only `uses`, `rewrites` and `improves` qualify
+the implementation. Only `uses`, `rewrites` and `improves` qualify
 as adoption. Cite one Quick ID per exact candidate. Matching PR and archive
 aliases collapse into that source. Resolve conflicting identities or uses
 before approval. Staging checks the latest consent and requires the original
 Git objects when no patch was retained. The reviewed decision pins the
 source evidence and integration independently of the score.
 
+For a round promotion, keep the final PR as the review target. Registration
+traces the copied program back to the exact experiment merge and credits
+the promotion PR author for integration. The public board names the original
+experiment PR author when verified, otherwise it links to the experiment.
+The Quick baseline must precede that experiment on the official branch.
+
 Only a [registered Full promotion](../records/README.md#register-a-full-promotion)
-shows both roles on its existing row. This never creates Git co-authors,
+shows the roles on its existing row. This never creates Git co-authors,
 adds scores or changes the promotion rule. Anyone can [request a correction](https://github.com/zhoubay/hack-af/issues/new?template=attribution.md)
 with the Quick ID, PR and supporting evidence. Keep the reason in the
 correction PR, update affected decisions and pins, then rebuild history.
@@ -279,8 +285,10 @@ Do not rerun evaluation or edit historical score receipts.
 Full 评测摘要也会检索已审核的快评记录。相同分数、同一函数或相近改动都只供复核。
 维护者核对原作者、请求、基线、候选提交、官方回执和公开署名授权，检查最终合入代码，
 按[示例](#quick-attribution)记录采用关系。快评作者无需另开 PR 或重复归档。
-实际登记的 Full 成绩只记一次，分别展示方法来源和实现贡献者。任何人均可凭原始编号、
+实际登记的 Full 成绩只记一次。轮次晋级时，审核仍绑定最终 PR，榜单分别展示方法来源、
+原实验实现者和晋级提交者。无法核实原实验 PR 作者时，展示实验链接。任何人均可凭原始编号、
 后续 PR 和代码证据[申请纠错](https://github.com/zhoubay/hack-af/issues/new?template=attribution.md)。
+作为方法来源的快评，其基线须早于原实验在 `dev` 上的收录提交。
 
 在完整克隆中先用 `bin/hack-af brief` 区分本地开发分支、已登记的全量基线与最佳纪录。
 离线候选只代表固定快照。运行 `brief --online` 查看开放 PR、作者、版本、共同文件和可用的只读参数。

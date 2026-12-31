@@ -38,11 +38,11 @@ def _git(repo, *args, data=b"", timestamp=None, index=None):
     return result.stdout
 
 
-def patch_bytes(repo: Path, base_commit: str, candidate_commit: str) -> bytes:
+def patch_bytes(repo: Path, base_commit: str, candidate_commit: str, *paths: str) -> bytes:
     if not all(map(_oid, (base_commit, candidate_commit))):
         raise ValueError("Expected two full GitHub commit IDs")
     return _git(repo, "diff", "--no-ext-diff", "--no-textconv", "--full-index",
-                "--binary", "--no-renames", base_commit, candidate_commit, "--")
+                "--binary", "--no-renames", base_commit, candidate_commit, "--", *paths)
 
 
 def _complexity(files):

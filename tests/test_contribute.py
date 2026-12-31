@@ -133,6 +133,7 @@ class PlanTests(unittest.TestCase):
         self.github.assert_not_called()
 
     def test_readiness_and_publication_fail_closed(self):
+        current = self.swap(app.rounds, "current")
         with patch.object(app.supervisor, "start") as start:
             self.check.return_value = 1
             self.assertEqual(app.dispatch(cli("start"))["status"], "blocked")
@@ -145,8 +146,32 @@ class PlanTests(unittest.TestCase):
             self.preflight.return_value = {"status": kind}
             plan = app.prepare(cli("plan", "--auto-pr"))
             self.assertEqual((plan["status"], plan["tier"]), ("planned", "full"))
+        current.assert_called_with(app.ROOT, BASE)
+
+    def test_auto_pr_requires_a_verified_open_round_before_github_or_launch(self):
+        current = self.swap(app.rounds, "current")
+        self.preflight.return_value = {"status": "read_checks_passed"}
+        with patch.object(app.supervisor, "start") as start:
+            for error in (ValueError("No round yet"), ValueError("This round has closed"),
+                          ValueError("Scoring conditions changed"), subprocess.CalledProcessError(1, "git")):
+                current.side_effect = error
+                for action in ("plan", "start"):
+                    plan = app.dispatch(cli(action, "--auto-pr"))
+                    self.assertEqual(plan["status"], "blocked")
+                    self.assertIn(str(error) if isinstance(error, ValueError) else "complete upstream history",
+                                  plan["checks"][-1])
+            self.preflight.assert_not_called()
+            start.assert_not_called()
+        with patch.object(app, "_select", side_effect=AssertionError):
+            plan = app.prepare(cli("plan", "--guided", "--online", "--auto-pr"))
+            self.assertEqual(plan["status"], "blocked")
+            self.assertIn("complete upstream history", plan["reason"])
+        current.reset_mock()
+        self.assertEqual(app.prepare(cli("plan"))["status"], "planned")
+        current.assert_not_called()
 
     def test_submission_avoids_read_only_work_even_for_existing_claim(self):
+        self.swap(app.rounds, "current")
         with self.assertRaisesRegex(ValueError, "Read-only"):
             app.prepare(cli("start", "--task", "T003", "--auto-pr"))
         self.refresh.assert_not_called()
@@ -296,6 +321,7 @@ class PlanTests(unittest.TestCase):
         self.github.assert_not_called()
 
     def test_auto_does_not_replace_the_host_preflight_or_weaken_explicit_goals(self):
+        self.swap(app.rounds, "current")
         with patch.object(app.doctor, "trial_gap", return_value=None):
             plan = app.dispatch(cli("plan", "--level", "auto"))
             self.assertEqual((plan["level"], plan["status"], plan["tier"]), (2, "planned", "full"))

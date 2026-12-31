@@ -10,7 +10,7 @@ import sys
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tools import leaderboard, leaderboard_profiles, trial_links
+from tools import leaderboard, leaderboard_profiles, open_credit, trial_links
 
 
 def _revision(oid):
@@ -27,6 +27,7 @@ def _account(login, name=""):
 def _contributors(row, profiles):
     # Display names in Git history are neither unique nor necessarily public.
     people = {}
+    archive_authors = {}
     for profile in profiles.get(row["commit"], []):
         login = profile.get("login")
         name = " ".join((profile.get("name") or "").split())
@@ -36,10 +37,20 @@ def _contributors(row, profiles):
             people.setdefault((None, name), escape(name))
         elif account := _account(login, name):
             people.setdefault(login.lower(), account)
+            if source := profile.get("experiment_merge"):
+                archive_authors[source] = login
     roles = []
     for role, person, url in leaderboard.reviewed_roles(row):
         login = person["contributor"]
-        if account := _account(login):
+        if source := person.get("experiment_merge"):
+            login = archive_authors.get(source)
+            if not login:
+                label, link = leaderboard.experiment_link(row, source)
+                roles.append(f'<div><b>{role}</b> <a href="{link}">{label}</a> · {escape(person["reason"])}</div>')
+                continue
+        if login == open_credit.INTEGRATION_APP[1]:
+            roles.append(f'<div><b>{role}</b> {escape(login)} · {escape(person["reason"])}</div>')
+        elif account := _account(login):
             profile = people.pop(login.lower(), account)
             link = f' (<a href="{url}">{person["quick"]}</a>)' if url else ""
             roles.append(f'<div><b>{role}</b> {profile} · {escape(person["reason"])}{link}</div>')

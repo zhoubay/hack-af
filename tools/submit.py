@@ -62,7 +62,9 @@ def _snapshot(repo, base, *, include_tests=True):
         key = name.decode()
         path = repo / key
         require(rounds.package_path(key) and path.resolve() == path and not path.is_symlink(),
-                "Use ordinary submission files, rules and standalone predictor tests only")
+                "Use ordinary submission files, rules and standalone predictor tests only. "
+                f"Use Windows-compatible names and paths of at most {rounds.MAX_PACKAGE_PATH} "
+                "characters within the experiment.")
         if not path.exists():  # Unstaged deletion
             continue
         info = path.lstat()

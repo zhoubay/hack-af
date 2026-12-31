@@ -100,6 +100,9 @@ def _graph(work, by_id, children):
         evidence.append(f'<a href="{_REPO}/issues/{issue}#issuecomment-{comment}">Issue #{issue} report</a>')
     if work.get("pr"):
         evidence.append(_pr(work["pr"]))
+    if work.get("experiment_merge"):
+        source = _text(work["experiment_merge"])
+        evidence.append(f'<a href="{_REPO}/commit/{source}">Archived implementation {source[:12]}</a>')
     if work.get("candidate_commit"):
         oid = _text(work["candidate_commit"])
         evidence.append(f'<a href="{_REPO}/commit/{oid}">Version {oid[:12]}</a>')

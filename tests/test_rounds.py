@@ -17,9 +17,10 @@ from zipfile import ZipFile
 
 from test_paired import case, write_report
 from test_round_scores import runtime
-from tools import (combination_review, compare, evidence, improve_review, leaderboard_page, leaderboard_profiles,
+from tools import (attribution_gate, cloud_task, combination_review, compare, evidence, improve_review,
+                   leaderboard_page, leaderboard_profiles,
                    lineage, open_credit, pr_credit, pr_gate, pr_inputs, promotions, revisions, round_scores,
-                   rounds, submit)
+                   rounds, rules, submit)
 
 
 class ExperimentTests(unittest.TestCase):
@@ -82,6 +83,58 @@ class ExperimentTests(unittest.TestCase):
         self.write("submission/predict.py", f"X = {x}\n")
         branch, head = submit.submit(self.repo, self.base, **kw)
         return branch.split("/")[1], head
+
+    def test_portable_experiment_paths_check_every_component(self):
+        prefix = rounds.experiment_path("20261231-1234abcd") + "/"
+        inner = "submission/" + "a"*65 + "/" + "b"*62 + ".py"
+        self.assertEqual(len(prefix + inner), 180)
+        self.assertTrue(rounds.package_path(inner))
+        self.assertFalse(rounds.package_path(inner.replace("/", "/c", 1)))
+        for name in ("helpers.py", "auxiliary.py", "models/V1.0/x.json", "com10.py"):
+            self.assertTrue(rounds.package_path("submission/" + name), name)
+        for name in ("aux.py", "COM1.py", "a/NuL.data.py", "Lpt9/data.json", "data./v.json",
+                     "prn.py", "code/con.json", "sub/aux/data.py"):
+            self.assertFalse(rounds.package_path("submission/" + name), name)
+
+    @unittest.skipIf(os.name == "nt", "Do not create reserved filenames on Windows")
+    def test_local_and_trusted_archive_checks_reject_nonportable_paths(self):
+        self.write("submission/helpers.py", "# helper\n")
+        identifier, head = self.proposal()
+        self.assertEqual(rounds.review(self.repo, self.base, head)["experiment"], identifier)
+        for name in ("submission/aux.py", "submission/com1.py", "submission/data./v.json",
+                     "submission/" + "a"*110 + "/" + "b"*110 + "/v.json"):
+            self.write(name, "{}\n")
+            with self.assertRaisesRegex(ValueError, "ordinary submission"):
+                self.proposal()
+            (self.repo / name).unlink()
+            invalid = self.edit(head, {rounds.experiment_path(identifier) + "/" + name: "{}\n"})
+            with self.assertRaisesRegex(ValueError, "Unexpected experiment file"):
+                rounds.review(self.repo, self.base, self.merge(self.base, invalid))
+
+    @unittest.skipIf(os.name == "nt", "Linux evaluator uses descriptor-relative paths")
+    def test_round_accepts_only_unchanged_official_catalogs_without_moving_the_baseline(self):
+        path = "rules/catalog.json"
+        rule = dict(id="R001", name="a", when="x", basis="x", limits="x", code={"predict.py": ["X"]},
+                    depends_on=[], tables=[dict(path="model/data.json", sha256=sha256(b"[1, 2]\n").hexdigest(),
+                                                source="x", method="x")])
+        catalog = json.dumps(dict(version=1, rules=[rule]))
+        dev = self.edit(self.base, {path: catalog})
+        self.git("checkout", "-q", "--detach", dev)
+        self.assertTrue(rules.validate(self.repo))
+        self.write("submission/predict.py", "Y = 7\n")
+        _, head = submit.submit(self.repo, dev)
+        # The second dev update replaces the catalog after the submission.
+        newer = self.merge(dev, self.edit(dev, {path: catalog + "\n"}))
+        for base in (dev, newer):
+            with TemporaryDirectory() as directory:
+                report = compare.prepare(self.repo, base, self.merge(base, head), Path(directory), head=head)
+            self.assertEqual(report["sources"]["base"]["commit"], self.initial)
+            self.assertEqual(report["sources"]["candidate"]["catalog_sha256"], sha256(catalog.encode()).hexdigest())
+            self.assertEqual(report["rules"], dict(added=[], modified=[], removed=[]))
+        self.write(path, catalog + "  ")
+        _, edited = submit.submit(self.repo, dev)
+        with TemporaryDirectory() as directory, self.assertRaisesRegex(ValueError, "missing symbol"):
+            compare.prepare(self.repo, dev, self.merge(dev, edited), Path(directory), head=edited)
 
     def test_preview_captures_uncommitted_files_and_preserves_the_first_local_date(self):
         self.write("submission/predict.py", "X = 9\n")
@@ -470,14 +523,18 @@ class ExperimentTests(unittest.TestCase):
 
     def test_promotion_retains_original_experiment_authors_and_both_pr_numbers(self):
         identifier, head = self.proposal()
+        head = self.git("commit-tree", head + "^{tree}", "-p", self.base,
+                        "-m", "Experiment for issue (#74)\n\nPR: #75")
         self.git("config", "user.name", "Maintainer")
-        archived = self.merge(self.base, head, "Merge pull request #81 from researcher")
+        archived = self.merge(self.base, head, "Merge pull request #81 from researcher\n\nPR: #76")
         later = self.edit(archived, {"README.md": "updated"})
         _, promotion = submit.promote(self.repo, later, identifier)
-        merged = self.merge(later, promotion, "Merge pull request #83 from maintainer")
+        merged = self.merge(later, promotion, "Merge pull request #83 from maintainer\n\nPR: #81, #74")
         metadata = lineage.metadata(self.repo, merged)
         self.assertEqual(metadata["prs"], [83])
         self.assertEqual(metadata["experiment_prs"], [81])
+        self.assertEqual(metadata["experiment_merge"], archived)
+        self.assertNotIn("/pull/74", leaderboard_page._pulls(metadata))
         self.assertIn("/pull/81", leaderboard_page._pulls(metadata))
         self.assertIn("/pull/83", leaderboard_page._pulls(metadata))
         # The experiment number is for attribution only, never for a promotion receipt.
@@ -496,6 +553,85 @@ class ExperimentTests(unittest.TestCase):
         forged = self.edit(later, {marker: self.git("show", f"{merged}:{marker}"), "submission/predict.py": "X=3"})
         with self.assertRaisesRegex(ValueError, "archived program"):
             lineage.metadata(self.repo, forged)
+
+    def test_only_a_recognizable_integration_subject_can_label_an_archive(self):
+        identifier, head = self.proposal()
+        for title, expected in (("Archive for (#74) (#81)", [81]), ("Study PR #74", [])):
+            archive = self.git("commit-tree", head + "^{tree}", "-p", self.base, "-m", title + "\n\nPR: #75")
+            _, promotion = submit.promote(self.repo, archive, identifier)
+            merged = self.merge(archive, promotion, "Custom merge message\n\nPR: #81, #74")
+            meta = lineage.metadata(self.repo, merged)
+            self.assertEqual(meta["experiment_prs"], expected)
+            self.assertEqual(meta["prs"], [])
+            self.assertEqual(meta["experiment_merge"], archive)
+
+    def test_empty_git_subtrees_cannot_disappear_between_review_promotion_and_history(self):
+        # Git can merge an empty tree that a checkout and a file-only diff omit.
+        def insert(tree, parts):
+            if not parts:
+                return improve_review._git(self.repo, "mktree").strip()
+            rows = improve_review._git(self.repo, "ls-tree", "-z", tree).split(b"\0")[:-1]
+            children = {p: meta for meta, p in (row.split(b"\t", 1) for row in rows)}
+            name = parts[0].encode()
+            subtree = children.get(name, b"").split(b" ")[-1]
+            children[name] = b"040000 tree " + insert(subtree, parts[1:])
+            data = b"".join(meta + b"\t" + p + b"\0" for p, meta in children.items())
+            return improve_review._git(self.repo, "mktree", "-z", data=data).strip()
+
+        def merge_with_empty(base, head, path):
+            tree = insert(head, path.split("/")).decode()
+            tip = self.git("commit-tree", tree, "-p", base, "-m", "Proposal")
+            return self.git("commit-tree", tree, "-p", base, "-p", tip, "-m", "Merge pull request #71")
+
+        identifier, head = self.proposal()
+        path = rounds.experiment_path(identifier) + "/submission/empty"
+        bad = merge_with_empty(self.base, head, path)
+        with self.assertRaisesRegex(ValueError, "Empty Git"):
+            rounds.review(self.repo, self.base, bad)
+        with self.assertRaisesRegex(ValueError, "Empty Git"):
+            submit.promote(self.repo, bad, identifier)
+        dev = self.merge(self.base, head)
+        _, promote = submit.promote(self.repo, dev, identifier)
+        for extra in ("submission/empty", "records/rounds/000001/empty", "unrelated"):
+            merge = merge_with_empty(dev, promote, extra)
+            with self.assertRaisesRegex(ValueError, "Empty Git"):
+                rounds.review(self.repo, dev, merge)
+            self.assertIsNone(attribution_gate.integration_patch(self.repo, dev, merge))
+
+    def test_quick_patch_ignores_only_the_verified_promotion_marker_even_in_a_shallow_gate(self):
+        identifier, head = self.proposal()
+        dev = self.merge(self.base, head)
+        _, promote = submit.promote(self.repo, dev, identifier)
+        merge = self.merge(dev, promote)
+        direct = self.edit(self.base, {"submission/predict.py": "X = 2\n"})
+        digest = sha256(improve_review.patch_bytes(self.repo, self.base, direct)).hexdigest()
+        self.assertEqual(attribution_gate.integration_patch(self.repo, dev, merge), digest)
+        with self.assertRaisesRegex(ValueError, "Only submission"):
+            cloud_task.validate(self.repo, dev, merge)
+        self.git("update-ref", "refs/pull/12/merge", merge)
+        remote = attribution_gate.experiment_archive._remote
+        work = self.root / "inspection.git"
+        work.mkdir()
+        pr = dict(number=12, base=dict(sha=dev), head=dict(sha=promote), merge_commit_sha=merge)
+
+        def local(work, origin, action, *args):
+            self.assertIsNone(origin)
+            return remote(work, self.repo, action, *args)
+
+        with patch.object(attribution_gate.experiment_archive, "_remote", side_effect=local) as fetch:
+            self.assertEqual(attribution_gate._inspect(work, pr, []), {})
+            self.assertEqual(fetch.call_args.args[-2:], ("--depth=1", self.initial))
+            self.assertEqual(pr["attribution_patch"], digest)
+            self.assertFalse((work / "submission").exists())
+        for changes in ({"records/rounds/000001/promotion.json": "{}\n"},
+                        {"submission/predict.py": "X = 3\n"}, {"README.md": "extra\n"},
+                        {"tests/test_extra.py": "# test"}, {"rules/catalog.json": "{}"}):
+            wrong = self.merge(dev, self.edit(promote, changes))
+            self.assertIsNone(attribution_gate.integration_patch(self.repo, dev, wrong))
+        extra = self.edit(direct, {"tests/test_extra.py": "# also reviewed in Quick"})
+        full = sha256(improve_review.patch_bytes(self.repo, self.base, extra)).hexdigest()
+        self.assertNotEqual(full, digest)
+        self.assertEqual(attribution_gate.integration_patch(self.repo, self.base, extra), full)
 
     @unittest.skipIf(os.name == "nt", "Linux evaluator uses descriptor-relative paths")
     def test_pr_reference_stages_the_archived_submission_and_rechecks_the_digest(self):

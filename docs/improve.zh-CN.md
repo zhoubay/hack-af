@@ -105,7 +105,7 @@ bin/hack-af contribute start --budget 30m
 
 `contribute` 和 `improve` 的新实验默认用 Full，按 ID 顺序比较全部 1,000 条公开开发样本，种子为 42。容器反馈、独立验证器和宿主机复测使用同一档位。若只需诊断前 12 条，可在规划和启动时都加 `--tier quick`。底层 `improve` 也支持用 `--tier extended` 诊断前 100 条。
 
-上方命令只保留本地结果。授权自动提 PR 时，规划与启动都加 `--auto-pr`，执行 GitHub 预检。此选项只接受 Full。**验证通过后就可能发出真实 PR。** 第 5 步说明了投稿条件和披露范围。需要先人工审阅时不要启用此选项，运行后再按第 4、5 步操作。
+上方命令只保留本地结果。授权自动提 PR 时，规划与启动都加 `--auto-pr`。两步都会先检查固定的 `dev` 提交是否有开放且有效的轮次，再执行 GitHub 预检。此选项只接受 Full。**验证通过后就可能发出真实 PR。** 第 5 步说明了投稿条件和披露范围。需要先人工审阅时不要启用此选项，运行后再按第 4、5 步操作。
 
 用返回的 `run` 编号替换下文中的 `RUN`。客户端中断后可通过 `bin/hack-af contribute list` 找回运行，用 `bin/hack-af contribute status RUN` 核对原定预算、档位和投稿设置。在 `ready` 状态下，Agent 用 `bin/hack-af contribute task RUN` 读取任务，将容器命令通过标准输入传给 `bin/hack-af contribute exec RUN`。完成后执行 `bin/hack-af contribute finish RUN`，再轮询状态。该命令已包含第 3 步的打包与关闭操作。对已确认的 PR，用 `bin/hack-af contribute status RUN --online` 查询检查结果。若投稿状态不明，先核对 GitHub。查看下文提到的产物时，按实际编号设置 `trial=build/contributions/RUN/trial`。
 

@@ -11,6 +11,9 @@ from tools.attempts import encode, require
 
 EXPERIMENTS = "records/experiments"
 ROUNDS = "records/rounds"
+# Keep the complete relative path at most 180 ASCII characters. A Windows
+# checkout without long path support also needs room for the clone directory.
+MAX_PACKAGE_PATH = 180 - len(f"{EXPERIMENTS}/YYYYMMDD-xxxxxxxx/")
 TEST = re.compile(r"tests/test_predictor_[a-zA-Z0-9_]+\.py")
 RULES = ("rules/catalog.json", "rules/provenance.md", "rules/README.md")
 # The benchmark tree includes the public data, the pinned Dockerfiles, NumPy
@@ -89,7 +92,8 @@ def next_round(repo, base):
     return f"{ROUNDS}/{name}/round.json", encode(manifest(repo, base))
 
 
-def current(repo, base):
+def open_record(repo, base):
+    """Read the active pin from the trusted dev tree, including in a shallow checkout."""
     number = latest(repo, base)
     folder = f"{ROUNDS}/{number}"
     files = entries(repo, base, folder)
@@ -100,19 +104,26 @@ def current(repo, base):
     expected = manifest(repo, base)
     original = frozen.get("base")
     require(isinstance(original, str) and re.fullmatch("[0-9a-f]{40}", original)
-            and encode(frozen) == encode(dict(expected, base=original))
-            and frozen == manifest(repo, original),
+            and encode(frozen) == encode(dict(expected, base=original)),
+            "The official predictor or scoring conditions changed. Open a new round.")
+    return number, frozen
+
+
+def current(repo, base):
+    number, frozen = open_record(repo, base)
+    require(frozen == manifest(repo, frozen["base"]),
             "The official predictor or scoring conditions changed. Open a new round.")
     return number, frozen
 
 
 def package_path(path):
+    if len(path) > MAX_PACKAGE_PATH:
+        return False
     if path.startswith("submission/"):
         return (path == "submission/RULES.md" or (
             path.count("/") <= 8 and path.endswith((".py", ".json"))
-            and all(re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}", p)
-                    for p in path.split("/")[1:])))
-    return path in RULES or bool(TEST.fullmatch(path))
+            and all(revisions.portable_component(p.encode()) for p in path.split("/")[1:])))
+    return path in RULES or bool(TEST.fullmatch(path) and revisions.portable_component(path.split("/")[1].encode()))
 
 
 def package(repo, oid, identifier, number):
@@ -130,6 +141,11 @@ def package(repo, oid, identifier, number):
             and len({k.lower() for k in files}) == len(files)
             and sum(b.size for b in files.values()) <= 2 << 20,
             "Unexpected experiment file, name collision or oversized package")
+    # A file-only snapshot cannot reproduce a Git tree containing empty directories.
+    directories = _git(repo, "ls-tree", "-rdz", "--name-only", oid, "--", prefix)
+    parents = {str(d) for name in raw for d in PurePosixPath(name).parents}
+    require(all(p.decode() in parents for p in directories.split(b"\0")[:-1]),
+            "Empty Git directories are not allowed in an experiment")
     # Match the packer's directory-inclusive entry limit, before creating a preview ref.
     paths = {p for p in files if p.startswith("submission/")}
     entries_in_program = paths | {str(d) for p in paths for d in PurePosixPath(p).parents
@@ -150,6 +166,20 @@ def package(repo, oid, identifier, number):
 def official(repo, oid):
     return {p: b for p, b in entries(repo, oid, "submission", *RULES, "tests").items()
             if p.startswith("submission/") or p in RULES or TEST.fullmatch(p)}
+
+
+def inherited_catalog(repo, dev, snapshot, frozen):
+    """Recognize only exact official catalog blobs from this round's dev history."""
+    path = "rules/catalog.json"
+    blob = trees(repo, snapshot, path).get(path)
+    if not blob:
+        return False
+    if blob == trees(repo, dev, path).get(path):
+        return True
+    # A newer maintenance PR may already have replaced the inherited catalog.
+    # Never search commits reachable only through a PR's side branch.
+    history = _git(repo, "rev-list", "--first-parent", f"{frozen}..{dev}", "--", path)
+    return any(blob == trees(repo, oid, path).get(path) for oid in history.decode().split())
 
 
 def selection(repo, base, identifier):
@@ -254,9 +284,25 @@ def reference(repo, ancestor, head):
     return head + ":" + experiment_path(plan["experiment"])
 
 
+def _review_paths(repo, base, candidate):
+    """Check tree changes too. A recursive file diff silently omits empty Git trees."""
+    raw = _git(repo, "diff-tree", "--no-commit-id", "--raw", "--no-abbrev", "--no-renames",
+               "-r", "-t", "-z", base, candidate, "--")
+    empty = _git(repo, "hash-object", "-t", "tree", "--stdin").strip()
+    entries = iter(raw.split(b"\0")[:-1])
+    paths = set()
+    for header, path in zip(entries, entries, strict=True):
+        before, after, old, new, _ = header.split()
+        require(empty not in (old, new), "Empty Git directories are not allowed in a PR")
+        # Intermediate tree entries merely summarize the file changes below.
+        if before[1:] not in (b"000000", b"040000") or after not in (b"000000", b"040000"):
+            paths.add(path.decode())
+    return paths
+
+
 def review(repo: Path, base: str, candidate: str, *, require_promotion=False):
     """Classify the net merge diff. Never derive permissions from labels or PR text."""
-    paths = changed(repo, base, candidate)
+    paths = _review_paths(repo, base, candidate)
     for path in paths:
         if path == "records/studies" or path.startswith("records/studies/"):
             require(re.fullmatch(r"records/studies/pr-[1-9][0-9]*\.json", path)
@@ -297,8 +343,10 @@ def review(repo: Path, base: str, candidate: str, *, require_promotion=False):
                 "Review tests, catalogs and provenance separately.")
         note = _json(repo, entries(repo, candidate, marker).get(marker))
         identifier = note.get("experiment")
-        _, expected, program = selection(repo, base, identifier)
-        require(encode(note) == expected and entries(repo, candidate, "submission") == program,
+        _, expected, _ = selection(repo, base, identifier)
+        archive = experiment_path(identifier) + "/submission"
+        require(encode(note) == expected and trees(repo, candidate, "submission").get("submission")
+                == trees(repo, base, archive)[archive],
                 "Promotion must match the archived submission and promotion record exactly")
         return dict(kind="promotion", number=number, experiment=identifier, frozen=frozen)
     return None

@@ -6,6 +6,14 @@ The workflow reads the protected dev revision, the proposed merge as bare Git
 objects and reviewed Quick records. It never runs a proposed predictor.
 Existing declarations, self-match exclusions and human decisions still apply.
 
+For a round promotion, the gate fetches the opening commit pinned by the
+protected base. It checks the round, archived program, promotion record and
+entire merge diff before comparing the `submission/` patch alone. The
+original Quick digest still covers every file in that Quick proposal.
+For a match or citation, the gate checks the reviewed Quick baseline on
+upstream. A baseline already containing the experiment rules it out as a
+source. Registration checks the same ordering on the first-parent history.
+
 1. Python resolves exact cited reuse or a substantial distinctive match to a
    cited source. A lone removal of the standard build call is incidental only
    if another cited source explains the indexed change. Removing a constraint

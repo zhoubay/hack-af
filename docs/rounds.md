@@ -55,7 +55,14 @@ For example, `experiment/20261231-a8f3c291` contains one directory under
 
 - `experiment.json` holds the round number, method and sources. GitHub assigns the PR number.
 - `submission/` contains the entire program, data and `RULES.md`.
+  Avoid Windows device names such as `aux.py` or `COM1.json` and directories
+  ending in a dot. The full path from the repository root, including
+  `records/experiments/ID/`, is limited to 180 characters. Use a short clone
+  directory on Windows if your Git client has long paths disabled.
 - `rules/` contains the optional catalog, provenance and readme when present.
+  A catalog inherited byte for byte from the opening commit or a subsequent
+  official `dev` revision in the same round may have stale references.
+  Changed catalogs must match the submitted code. Scoring always uses the opening baseline.
 - `tests/` is optional. The preview collects new or edited standalone
   `tests/test_predictor_*.py` files. Unchanged shared tests and engineering
   tests stay out. Two experiments can use the same test filename.
@@ -165,10 +172,15 @@ authors. Include the applicable attribution declaration in the PR body.
 The history traces a verified promotion back to the original archive on the
 first-parent line. The leaderboard looks up the archive authors and the
 author of its merged PR. Check the displayed credits before release.
+Keep GitHub's default `Merge pull request #N` subject for both merges.
+Registration uses the promotion merge's own PR number. Numbers mentioned
+in other commits or the message body cannot supply the receipt.
 The proposed `promotion.json` binds the chosen ID and the whole archive.
 Only that record and `submission/` may change. The new `submission/` must
-match the archived program exactly, including `submission/RULES.md`, data
-files and deletions. The job runs a **fresh Full comparison against current
+have the same Git tree ID as the archived program, including
+`submission/RULES.md`, data files and deletions. Empty Git directories
+cannot be reproduced from a checkout and are rejected.
+The job runs a **fresh Full comparison against current
 dev**. Both sides must be fully
 valid and the new mean must be higher. A tie cannot be waived. A merged
 promotion closes the round. The next round can then use the new predictor.
@@ -201,6 +213,11 @@ PR 号、个人在 `improve --rounds` 中指定的本地试验次数分别计数
    直接运行 `bin/hack-af submit` 时，方法指向 `submission/RULES.md`，来源默认记录本轮基线。
    首次投稿使用本地年月日和随机的八位十六进制编号，预览会包含工作区未提交的代码。
    原分支、暂存区和工作区不变。Windows 使用 `bin\hack-af.cmd`。
+   文件和目录名须兼容 Windows，请避开 `aux.py`、`COM1.json` 等设备保留名和以点结尾的目录。
+   从仓库根目录算起，含 `records/experiments/实验编号/` 的完整相对路径最多 180 个字符。
+   Windows 上未启用长路径支持时，请使用较短的克隆目录。
+   原样继承本轮开轮或后续官方 `dev` 的规则索引时允许旧引用，修改索引后须与投稿代码一致。
+   评分基线仍锁定在开轮提交。
    作者可以不写测试。默认只收集新增或改过的 `tests/test_predictor_*.py`，
    保存到这份实验的目录里。想把自测留在本地，请从第一次预览就加 `--no-tests`。
    更新会保留早期预览的提交历史。将基线、预览提交和实验编号代入
@@ -228,7 +245,9 @@ PR 号、个人在 `improve --rounds` 中指定的本地试验次数分别计数
 5. **晋级**　维护者按未舍入均分，手动选择已收录、合规且严格涨分的最高分方案。
    运行 `bin/hack-af round promote 20261231-a8f3c291`，核对后另开晋级 PR，
    注明原 PR、作者和来源。只允许更新官方 `submission/` 和本轮的 `promotion.json`。
-   系统逐文件核对完整的 `submission/`，包括 `RULES.md`，并与最新 `dev` 全量复测。
+   系统核对完整的 `submission/` 目录对象，包括 `RULES.md`，拒绝空目录，并与最新 `dev` 全量复测。
+   收录与晋级都请保留 GitHub 默认的 `Merge pull request #N` 合并标题。
+   登记依据晋级合并本身的 PR 编号，正文和其他提交提到的编号不用于绑定回执。
    仍然涨分且审核通过后，由所有者合并。无人涨分就沿用原版开启下一轮。
 6. **单独审核测试和来源**　官方 `tests/` 和 `rules/` 保留最新内容。即使文件同名，
    作者自测也只保存在原实验里。晋级前先核对实验的 `experiment.json`、方法说明和来源。

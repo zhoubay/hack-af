@@ -91,5 +91,6 @@ def load(board, *, github=False):
     for oid, group in sources.items():
         profiles[oid] = [user for commit in group for user in authors.get(commit, [])]
         if oid in archives:
-            profiles[oid].extend(_archive_author(client, archives[oid]))
+            profiles[oid].extend(dict(user, experiment_merge=archives[oid])
+                                 for user in _archive_author(client, archives[oid]))
     return profiles

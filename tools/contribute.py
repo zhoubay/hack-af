@@ -20,7 +20,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
 from tools import attempt_sharing, cloud_client, community, dev_branch, doctor, improve, improve_publish, publish_preflight
-from tools import experiment_inputs, pr_inputs, quota, quota_host, research_refs, session_client
+from tools import experiment_inputs, pr_inputs, quota, quota_host, research_refs, rounds, session_client
 from tools.cloud_quota import can_reserve
 
 if os.name == "posix":
@@ -245,6 +245,13 @@ def _prepare(args, decision=None):
         checks.append("FAIL  History requires a full clone. Fetch the complete upstream history.")
     github = None
     if args.auto_pr:
+        try:
+            rounds.current(ROOT, base)
+        except (ValueError, subprocess.SubprocessError, OSError) as error:
+            reason = str(error) if isinstance(error, ValueError) else "Fetch the complete upstream history."
+            checks.append(f"FAIL  Cannot submit an experiment. {reason}")
+            return dict(status="blocked", reason=reason, level=3, branch=branch, base_commit=base,
+                        auto_pr=True, tier=args.tier, checks=checks, github=None)
         github = publish_preflight.inspect(ROOT, main=branch, base=base)
         failed = failed or github["status"] not in ("read_checks_passed", "fork_creation_possible")
     guided = args.task or args.guided
