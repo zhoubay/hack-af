@@ -299,10 +299,30 @@ def build(sequence, labels, rng):
     return coords
 
 
+def core_choice(sequence, chains):
+    """Pick an intact chain with excess nonlocal contacts at nonpolar sites."""
+    n = len(sequence)
+    nonpolar = np.array([aa in 'AILMFVWYC' for aa in sequence], dtype=int)
+    # Center the indicator so equal mean contact counts give zero contrast.
+    weight = n * nonpolar - nonpolar.sum()
+    i, j = np.triu_indices(n, k=6)
+    pair_weight = weight[i] + weight[j]
+    best, best_score = chains[0], 0
+    for chain in chains:
+        ca = chain[:, 1]
+        near = np.sum((ca[i] - ca[j])**2, axis=1) <= 8.0**2
+        score = pair_weight[near].sum()
+        # Keep the first draw if no chain has positive contrast.
+        if score > best_score:
+            best, best_score = chain, score
+    return best
+
+
 def predict(sequence: str, seed: int) -> str:
     rng = np.random.default_rng(seed % (2**32))
     labels = secondary(sequence)
-    coords = build(sequence,labels,rng)
+    chains = [build(sequence, labels, rng) for _ in range(5)]
+    coords = core_choice(sequence, chains)
     lines = []
     for i, (aa, group) in enumerate(zip(sequence,coords),1):
         for name,(x,y,z) in zip(('N','CA','C','O'),group):
