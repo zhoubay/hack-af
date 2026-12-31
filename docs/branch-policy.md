@@ -88,6 +88,58 @@ Its only write is the `Trusted promotion workflow` commit status on the PR head.
 Never add a checkout, artifact download, cache or candidate execution to this job.
 The separate comparison workflow remains on `pull_request` with read permissions.
 
+#### Validate the new trigger ([#71](https://github.com/zhoubay/hack-af/issues/71))
+
+The [read-only probe](../.github/workflows/promotion-integrity-probe.yml)
+listens for [`workflow_run.requested`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)
+from **hack-af · Compare public predictions**. It starts on protected `dev`
+as soon as GitHub requests the comparison. It verifies the run through the
+Actions API, finds one open `dev` PR for its exact head across all pages,
+and checks the source repository, branch and test merge parents. It compares
+Git trees against live `dev` and lists protected paths for mixed changes.
+The probe has read permissions only. The existing integrity workflow
+remains the sole writer of `Trusted promotion workflow`.
+
+The notification and the Actions API may omit PR numbers for a fork.
+An empty list still requires a unique live match. Each nonempty list must
+identify that same PR unambiguously. The comparison must have been created
+at or after the PR, even if a branch and its commit were reused. If both
+lists are empty, the probe checks the PR's event history for a subsequent
+closure, reopening or base change. It labels the match as inferred. Do
+not count such a match as evidence that this PR triggered the comparison.
+
+Initial discovery shares three retries, waiting 2, 4 and 8 seconds. This
+covers a missing list match, pending merge, stale parents, recognized
+timeouts, HTTP 408, 500, 502, 503 or 504, and a 404 for a new run or
+test merge commit. Every retry starts with the comparison and preserves
+the source and any PR number already found. Conflicting identities,
+permission errors, merge conflicts and a moved base stop the check.
+Unclassified CLI failures, including generic connectivity errors, stop
+immediately. Tree reads and the final verification have no retries. The
+final check must confirm the same comparison source, PR, live `dev`,
+test merge and tree.
+
+The probe also checks the experiment and round records covered by
+[#77](https://github.com/zhoubay/hack-af/pull/77). Changes to `submission/`,
+`records/experiments/` or `records/rounds/` must stay separate from workflow
+and evaluator changes. Adding or removing either record directory counts.
+Other records, including `records/credits/`, do not trigger this rule.
+The comparison workflow still determines which evaluations run.
+
+1. Once the probe is on the default branch, use the project App to open a
+   maintenance PR against `dev`, then push a second commit. For each head,
+   match the automatic comparison run ID, PR number, head, live base and test
+   merge in the probe summary. Do not edit the PR or rerun the comparison.
+2. To retry only the probe, use **Actions → hack-af · Probe promotion workflow
+   integrity → Run workflow** on `dev`. Enter the numeric run ID from the
+   automatic comparison URL for the current head. Manual comparisons cannot
+   supply evidence. A rerun of the comparison emits no new `requested` event.
+3. Keep the old writer until both automatic runs are verified. In a separate
+   reviewed change replace the old workflow with the verified one, enable
+   its status write, and remove the probe in the same commit. Repeat the App
+   test and check the status on each PR head. Keep both required checks and
+   owner-only merging in place throughout.
+
 ## Repository owner setup
 
 PR templates and workflows alone do not block direct pushes or enforce
