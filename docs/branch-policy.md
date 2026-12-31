@@ -88,6 +88,32 @@ Its only write is the `Trusted promotion workflow` commit status on the PR head.
 Never add a checkout, artifact download, cache or candidate execution to this job.
 The separate comparison workflow remains on `pull_request` with read permissions.
 
+#### Validate the new trigger ([#71](https://github.com/zhoubay/hack-af/issues/71))
+
+The [read-only probe](../.github/workflows/promotion-integrity-probe.yml)
+listens for [`workflow_run.requested`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)
+from **hack-af · Compare public predictions**. It starts on protected `dev`
+as soon as GitHub requests the comparison. It verifies the run through the
+Actions API, finds one open `dev` PR for its exact head across all pages,
+and checks the source repository, branch and test merge parents. It compares
+Git trees against live `dev` and lists protected paths for mixed changes.
+The probe has read permissions only. The existing integrity workflow
+remains the sole writer of `Trusted promotion workflow`.
+
+1. Once the probe is on the default branch, use the project App to open a
+   maintenance PR against `dev`, then push a second commit. For each head,
+   match the automatic comparison run ID, PR number, head, live base and test
+   merge in the probe summary. Do not edit the PR or rerun the comparison.
+2. To retry only the probe, use **Actions → hack-af · Probe promotion workflow
+   integrity → Run workflow** on `dev`. Enter the numeric run ID from the
+   automatic comparison URL for the current head. Manual comparisons cannot
+   supply evidence. A rerun of the comparison emits no new `requested` event.
+3. Keep the old writer until both automatic runs are verified. In a separate
+   reviewed change replace the old workflow with the verified one, enable
+   its status write, and remove the probe in the same commit. Repeat the App
+   test and check the status on each PR head. Keep both required checks and
+   owner-only merging in place throughout.
+
 ## Repository owner setup
 
 PR templates and workflows alone do not block direct pushes or enforce
