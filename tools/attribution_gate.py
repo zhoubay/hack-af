@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
-from tools import (attempts, attribution_review, cloud_queue, cloud_quota, cloud_task, experiment_archive,
+from tools import (attempts, attribution_auto as auto, attribution_review, attribution_signals,
+                   cloud_queue, cloud_quota, cloud_task, experiment_archive,
                    improve_publish, improve_review, open_credit, quick_experiments)
 from tools.attempts import number, require
 from tools.cloud_client import PROJECT
@@ -119,7 +120,7 @@ def evaluate(pr, comments, records, matches, owner_id):
     lines, cited, valid = _declarations(pr.get("body"))
     indexed = {r["id"]: r for r in records}
     require(set(matches) <= indexed.keys(), "Missing Quick evidence")
-    pending, awaiting, bindings, decisions = [], [], {}, {}
+    pending, awaiting, bindings, decisions, tasks = [], [], {}, {}, {}
     if not valid:
         pending.append("Add a complete attribution declaration to the PR description.")
     for qid in sorted(set(matches) | cited):
@@ -131,6 +132,20 @@ def evaluate(pr, comments, records, matches, owner_id):
             continue
         bindings[qid] = _binding(pr, row, lines)
         decision = _decision(comments, pr, owner_id, qid, bindings[qid])
+        appealed = auto.appeal(comments, pr, qid, bindings[qid])
+        if appealed and (not decision or decision["comment"] < appealed):
+            pending.append(f"{qid} has an appeal. A new independent owner decision is required.")
+            continue
+        # Never fall back to a model after an edited/invalid human override.
+        override = any((c.get("user") or {}).get("id") == owner_id
+                       and (c.get("body") or "").startswith(f"{COMMAND} {qid} ") for c in comments)
+        signals = pr.get("attribution_signals", {}).get(qid)
+        if not decision and not override and valid and signals is not None:
+            evidence = dict(signals, exact=_same_submission(pr, row))
+            decision = auto.replay(comments, pr, qid, bindings[qid], evidence, qid in cited)
+            if not decision:
+                tasks[qid] = (evidence, qid in cited)
+                continue
         if not decision:
             pending.append(f"{qid} needs an independent owner decision for this revision.")
             continue
@@ -141,29 +156,37 @@ def evaluate(pr, comments, records, matches, owner_id):
             if not row["public_credit"]:
                 awaiting.append(qid)
         decisions[qid] = decision
+    manual = {d["implementation"] for d in decisions.values() if d["implementation"] and "method" not in d}
+    if len(manual) == 1:
+        for decision in decisions.values():
+            if decision.get("method") and decision["implementation"]:
+                decision["implementation"] = next(iter(manual))
     implementations = [d["implementation"] for d in decisions.values() if d["implementation"]]
     if len(set(implementations)) > 1 or len(implementations) > 8:
         pending.append("Use one consistent implementation description across at most eight adopted sources.")
-    return dict(ready=not pending, decisions=decisions, bindings=bindings,
-                pending=pending, awaiting_consent=awaiting)
+    return dict(ready=not pending and not tasks, decisions=decisions, bindings=bindings,
+                tasks=tasks, pending=pending, awaiting_consent=awaiting)
 
 
-def _report(pr, count, matches, result, mode):
+def _report(pr, count, matches, result, mode, notes=None):
     verdict = "Complete" if result["ready"] else "Review needed"
     lines = [MARKER, f"## {CONTEXT} · {verdict}", "",
              f"Mode **{mode}** · base `{pr['base']['sha']}` · head `{pr['head']['sha']}`",
-             f"Checked {count} verified Quick records. Shared edits suggest review only. "
-             "A rewrite can escape detection.", "",
-             "Author — add a standalone line `Attribution: independent` or one "
-             "`Attribution: Q123 explain what you used or rewrote` per source to the PR description."]
-    if result["bindings"]:
-        lines += ["", "Owner — inspect the linked lines, original request and final code. "
-                  "Post one new, unedited comment per source. Replace KIND with "
+             f"Checked {count} verified Quick records. A rewrite can escape detection."]
+    if not _declarations(pr.get("body"))[2]:
+        lines += ["", "Author — add a standalone line `Attribution: independent` or one "
+                  "`Attribution: Q123 explain what you used or rewrote` per source to the PR description."]
+    if result["ready"]:
+        lines += ["", "No owner action needed. See the linked receipts to appeal a decision."]
+    elif result["bindings"]:
+        lines += ["", "Only disputes need an owner decision. To resolve or override one, "
+                  "post a new, unedited comment for that source. Replace KIND with "
                   "`uses`, `rewrites`, `improves`, `independent` or `unrelated`. "
                   "For the first three, add a second line `Implementation: describe the PR contribution` "
                   "using the same wording across sources. Use short plain text. "
                   "The PR author cannot approve their own work."]
     lines.extend(f"- {message}" for message in result["pending"][:40])
+    lines.extend(f"- {qid} · {note}" for qid, note in list((notes or {}).items())[:40])
     used = len("\n".join(lines).encode())
     # Keep unresolved commands actionable even with a long history of repeated experiments.
     for qid in sorted(result["bindings"], key=lambda q: (q in result["decisions"], q)):
@@ -172,7 +195,13 @@ def _report(pr, count, matches, result, mode):
         detail = matches.get(qid, "Declared by author.")
         item = ["", f"**[{qid}]({attribution_review.THREAD}{qid[1:]})** · {detail}"]
         if decision:
-            item.append(f"Decision [{decision['kind']}](#issuecomment-{decision['comment']}).")
+            item.append(f"Decision [{decision['kind']}](#issuecomment-{decision['comment']}). "
+                        f"Source · {decision.get('method', 'owner')}.")
+            if decision.get("method"):
+                item.append(decision["reason"])
+                item.append(f"[Override instructions](https://github.com/{PROJECT}/blob/"
+                            f"{pr['base']['sha']}/docs/collaboration.md#quick-attribution) · "
+                            f"`{COMMAND} {qid} {binding} KIND reason`")
         else:
             item.append(f"`{COMMAND} {qid} {binding} KIND reason`")
         if qid in result["awaiting_consent"]:
@@ -249,6 +278,8 @@ def _inspect(work, pr, records):
     if trees[0] == trees[1]:
         return None
     pr["attribution_patch"] = integration_patch(work, base, merge)
+    pr["attribution_signals"] = attribution_signals.collect(
+        work, base, merge, records, cited=_declarations(pr.get("body"))[1])
     return attribution_review.matches(work, base, merge, records)
 
 
@@ -263,6 +294,42 @@ def _comment(client, n, comments, body):
             client.api(f"{API}/issues/comments/{number(row['id'])}", dict(body=body), method="PATCH")
     elif body:
         client.api(f"{API}/issues/{n}/comments", dict(body=body))
+
+
+def _resolve(client, env, event, path, pr, records, hits, comments, owner_id):
+    """Publish receipts only for decisions that can be independently replayed."""
+    initial = evaluate(pr, comments, records, hits, owner_id)
+    notes, failed, posted = {}, False, {}
+    retry = (env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+             and (event.get("sender") or {}).get("id") == owner_id
+             and env.get("GITHUB_ACTOR") == PROJECT.split("/")[0])
+    for qid, (evidence, cited) in initial["tasks"].items():
+        binding = initial["bindings"][qid]
+        if len(initial["tasks"]) > 24:
+            notes[qid] = "Too many overlapping sources for automatic review."
+            continue
+        try:
+            verdict = auto.decide(binding, evidence, cited, env.get("DEEPSEEK_API_KEY"), retry)
+        except auto.budget.Unavailable as exc:
+            notes[qid] = str(exc)
+            failed = True
+            continue
+        except (ValueError, OSError, improve_publish.PublishError):
+            notes[qid] = "Budget or provider verification failed. No automatic approval."
+            failed = True
+            break
+        if verdict is None:
+            notes[qid] = "Conflicting or insufficient evidence. Owner review required."
+            continue
+        body = auto.receipt(qid, binding, *verdict)
+        comment = client.api(path, dict(body=body))
+        posted[qid] = number(comment["id"])
+    if posted:
+        comments = list(cloud_quota.comments(client, path))
+    result = evaluate(pr, comments, records, hits, owner_id)
+    require(all(result["decisions"].get(qid, {}).get("comment") == cid for qid, cid in posted.items()),
+            "Could not verify published decisions")
+    return result, notes, failed
 
 
 def run(client, env, event):
@@ -286,13 +353,13 @@ def run(client, env, event):
         rows = [dict(r, snapshot=None) for r in quick_experiments.reviewed(check=True)]
         with TemporaryDirectory() as directory:
             hits = _inspect(Path(directory), pr, rows)
-        ready = True
+        ready, failed = True, False
         path = f"{API}/issues/{n}/comments"
         comments = list(cloud_quota.comments(client, path))
         if hits is not None:
             rows = identify_own(client, pr, rows)
-            result = evaluate(pr, comments, rows, hits, owner_id)
-            _comment(client, n, comments, _report(pr, len(rows), hits, result, mode))
+            result, notes, failed = _resolve(client, env, event, path, pr, rows, hits, comments, owner_id)
+            _comment(client, n, comments, _report(pr, len(rows), hits, result, mode, notes))
             require(evaluate(pr, list(cloud_quota.comments(client, path)), rows, hits, owner_id) == result,
                     "Owner decisions changed")
             ready = result["ready"]
@@ -305,9 +372,10 @@ def run(client, env, event):
     except Exception:
         status("failure", "Could not verify sources or the current PR. Refresh and retry.")
         raise
-    allowed = ready or mode == "advisory"
+    allowed = not failed and (ready or mode == "advisory")
     status("success" if allowed else "failure",
            "No predictor change" if hits is None else "Attribution review complete" if ready
+           else "Review service unavailable. See PR comment." if failed
            else "Advisory only. Review the PR comment." if allowed else "Resolve attribution in the PR comment.")
     return allowed
 
@@ -315,7 +383,9 @@ def run(client, env, event):
 if __name__ == "__main__":
     try:
         event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
-        passed = run(improve_publish.GitHub(), os.environ, event)
+        env = dict(os.environ)
+        os.environ.pop("DEEPSEEK_API_KEY", None)
+        passed = run(improve_publish.GitHub(), env, event)
     except Exception:
         sys.exit("Unable to verify the trusted attribution context, current merge or review. Refresh the PR.")
     if not passed:

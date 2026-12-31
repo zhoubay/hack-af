@@ -45,6 +45,7 @@ def _index(blobs):
     # Parse all distinct modules in one disposable, time-limited interpreter.
     payload = {sha256(b).hexdigest(): b.decode("utf-8-sig") for b in blobs}
     result = subprocess.run([sys.executable, "-ISB", __file__, "--inspect-functions"],
+                            env={k: os.environ[k] for k in ("PATH", "SYSTEMROOT") if k in os.environ},
                             input=json.dumps(payload).encode(), capture_output=True, timeout=15)
     require(result.returncode == 0, "Could not inspect Python syntax in isolation")
     return json.loads(result.stdout)

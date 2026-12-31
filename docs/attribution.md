@@ -1,5 +1,84 @@
 # Contribution attribution
 
+## Three-stage review
+
+The workflow reads the protected dev revision, the proposed merge as bare Git
+objects and reviewed Quick records. It never runs a proposed predictor.
+Existing declarations, self-match exclusions and human decisions still apply.
+
+1. Python resolves exact cited reuse or a substantial distinctive match to a
+   cited source. A lone removal of the standard build call is incidental only
+   if another cited source explains the indexed change. Removing a constraint
+   can be substantive. A similar score cannot establish reuse.
+2. For ambiguous matches that can meet the local evidence checks, ask
+   `deepseek-flash`. Only counts and Boolean indicators leave GitHub. No code,
+   paths, identities, PR prose, receipt URLs, sequences or credentials enter
+   the model input. A fixed prompt requests a reason code and confidence.
+3. A valid uncertain answer goes to `deepseek-v4-pro`. A decision requires
+   confidence of at least 95/100 and local corroboration. This threshold is
+   a guard, not a calibrated probability. A model cannot clear an uncited
+   reuse or overrule a human. Both models can choose only supported reuse,
+   incidental dispatch removal or uncertainty. Rewrites and conflicts that
+   lack sufficient evidence go to the owner without paying for an impossible
+   verdict. An author can fix a missing declaration in the PR description.
+
+Every automatic decision has an unedited Actions comment with its method,
+reason, source and binding. Registration rechecks the comment identity, PR,
+frozen source, base, head, tree, declaration and evidence without calling a
+provider. The separate summary can be updated. An appeal using the command
+on the receipt suspends the decision until a later valid [owner comment](collaboration.md#quick-attribution).
+Do not edit or delete receipts. A post-merge appeal holds a pending
+registration for review. Already registered records use the correction process.
+An automated review never grants publication consent or merges a PR.
+
+### Enable and verify
+
+After the workflow is merged, add a dedicated DeepSeek key to
+[Settings → Secrets and variables → Actions](https://github.com/zhoubay/hack-af/settings/secrets/actions)
+as a **New repository secret** named `DEEPSEEK_API_KEY`. Use the
+[official API key console](https://platform.deepseek.com/api_keys).
+Keep the value out of issues, variables, source files and logs.
+Select **Actions → Review contribution sources → Run workflow**, choose
+`dev` and an open predictor PR number. A rule-only result should show
+`rules` without using the key. A genuinely ambiguous eligible match exercises
+the API. Check the receipt and the ledger before repeating a review.
+An absent key, provider error or unverified budget blocks paid decisions,
+even in advisory mode. Configure or repair the service and refresh the review.
+No paid call is needed to run the offline regression suite.
+
+```sh
+python3 -B -m unittest discover -s tests -p 'test_attribution*.py'
+```
+
+### Shared monthly budget
+
+The project allows **CNY 20 per Beijing calendar month** for this workflow,
+combined across PRs and both models. The only Git write is a fast-forward
+to a separate orphan branch `automation/attribution-budget`, created at the
+first reservation. Protect it from deletion, force pushes and other writers.
+Never reset the branch to recover from a failed call. The workflow uses a
+[shared Actions queue](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency)
+and verifies each push. A racing writer cannot spend until its own
+reservation is committed. Review jobs use the standard hosted runner.
+
+In `budget.json`, sum the first number of each entry and divide by 1,000,000
+to see the reserved plus settled CNY amount. A single number denotes an open
+reservation. The key is a digest of the binding and exact model request.
+The ledger holds no raw inputs or model prose. Reservations use input bytes
+plus a 1,024-token allowance, 160 maximum output tokens and the
+[peak uncached CNY prices](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
+per million tokens (Flash 2 input / 8 output, Pro 9 input / 27 output).
+Only validated usage releases unused funds. Charges round up to 0.0001 CNY.
+The ledger pauses in the last 15 minutes of each billing month. An interrupted
+request retains its full reservation. An owner dispatch may reserve one
+additional retry that month. Ordinary reruns reuse settled decisions and
+cannot repeat a lost call. Completed PR receipts persist across month changes.
+
+The limit assumes the documented rates and an intact ledger. Review prices
+before enabling the key and whenever pricing changes. Remove the secret to
+pause paid reviews. Other uses of the key and GitHub runner charges are
+outside this ledger.
+
 ## Rollout on dev
 
 1. Review the workflow changes and merge the infrastructure PR. Verify
@@ -7,7 +86,9 @@
    with the dedicated App. It polls #32 and integrated predictor PRs hourly
    on the maintainer's host. It opens at most one registration PR at a time.
    Review the evidence files, permissions and proposed pins before merging.
-   The App never merges or executes a proposed predictor.
+   The App never merges or executes a proposed predictor. If the registration
+   host pins a trusted importer, review and pin this version after integration
+   before registering automatic receipts. Keep the original history scan start.
 2. Observe the [review workflow](../.github/workflows/contribution-attribution.yml)
    on open PRs. Until the owner requires the status, its result is informational.
    The default mode reports unresolved cases as failed. During the pilot,

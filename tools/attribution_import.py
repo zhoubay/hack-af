@@ -14,8 +14,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
-from tools import (attempts, attribution_gate as gate, attribution_review, experiment_archive,
-                   lineage, open_credit, paired, quick_experiments)
+from tools import (attempts, attribution_auto as auto, attribution_gate as gate, attribution_review,
+                   attribution_signals, cloud_quota, experiment_archive, lineage, open_credit,
+                   paired, quick_experiments)
 from tools.attempts import number, require
 from tools.improve_contract import _oid
 from tools.improve_review import _git
@@ -39,7 +40,7 @@ def _prepare(repo, client, line, pr, comments, records, ledger):
     """Replay the gate against the actual integration. GitHub's current base can have advanced."""
     n, merge, head = pr["number"], pr["merge_commit_sha"], pr["head"]["sha"]
     owner = pr["base"]["repo"]["owner"]
-    require(pr["merged"] is True and pr["state"] == "closed" and pr["user"]["type"] == "User"
+    require(pr["merged"] is True and pr["state"] == "closed" and open_credit.integration_author(pr["user"])
             and owner["login"].lower() == PROJECT.split("/")[0] and owner["type"] == "User"
             and merge in line and line.index(merge) > 0 and _oid(head), "Expected an integrated PR")
     prior = line[:line.index(merge)]
@@ -50,8 +51,9 @@ def _prepare(repo, client, line, pr, comments, records, ledger):
     datetime.strptime(pr["merged_at"], "%Y-%m-%dT%H:%M:%SZ")
     require(type(comments) is list and len(comments) == pr["comments"]
             and len({number(c["id"]) for c in comments}) == len(comments), "Incomplete PR discussion")
-    if any(c["created_at"] >= pr["merged_at"] and (c.get("user") or {}).get("id") == owner["id"]
-           and (c.get("body") or "").startswith(gate.COMMAND + " ") for c in comments):
+    later = [c for c in comments if c["created_at"] >= pr["merged_at"]]
+    if any((c.get("user") or {}).get("id") == owner["id"]
+           and (c.get("body") or "").startswith(gate.COMMAND + " ") for c in later):
         return None, "post-merge-review"
     earlier = [c for c in comments if c["created_at"] < pr["merged_at"]]
     # Future experiments, even identical rewrites on a later dev, cannot
@@ -59,9 +61,16 @@ def _prepare(repo, client, line, pr, comments, records, ledger):
     records = [r for r in records if r["created_at"] < pr["merged_at"] and r["base_commit"] in prior]
     records = gate.identify_own(client, reviewed_pr, records)
     matches = attribution_review.matches(repo, base, merge, records)
+    # Replay only pre-merge evidence. A missing decision must never trigger a new paid review.
+    if any(cloud_quota.actions_bot(c.get("user") or {}) and (c.get("body") or "").startswith(auto.MARKER)
+           for c in earlier):
+        reviewed_pr["attribution_signals"] = attribution_signals.collect(
+            repo, base, merge, records, cited=gate._declarations(pr.get("body"))[1])
     result = gate.evaluate(reviewed_pr, earlier, records, matches, number(owner["id"]))
     if not result["ready"]:
         return None, "missing-or-stale-review"
+    if any(auto.appeal(later, reviewed_pr, qid, binding) for qid, binding in result["bindings"].items()):
+        return None, "post-merge-review"
     adopted = {qid: d for qid, d in result["decisions"].items() if d["kind"] in open_credit.ADOPTION}
     if not adopted:
         return None, "no-adoption"
@@ -83,6 +92,8 @@ def _prepare(repo, client, line, pr, comments, records, ledger):
     for link in sources:
         qid = link["source"]["ref"]["quick"]
         proof[qid] = dict(id=number(adopted[qid]["comment"]), binding=result["bindings"][qid])
+        if "method" in adopted[qid]:
+            proof[qid]["method"] = adopted[qid]["method"]
     fork, = _git(repo, "merge-base", "--all", base, head).decode().split()
     ref = dict(pr=n, base=fork, head=head, merge=merge)
     target = open_credit._identity(repo, client, ref, line)
