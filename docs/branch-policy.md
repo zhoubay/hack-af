@@ -100,12 +100,24 @@ Git trees against live `dev` and lists protected paths for mixed changes.
 The probe has read permissions only. The existing integrity workflow
 remains the sole writer of `Trusted promotion workflow`.
 
-While locating the PR, the probe waits 2, 4 and 8 seconds between attempts
-if the listing has no match, the merge is pending or its parents are stale.
-Each attempt refreshes the listing and checks live `dev`. Once the probe
-finds a PR, it cannot switch to another. Ambiguous matches, a changed
-source, conflicts and a moved base stop the check. The final verification
-must see the same PR, merge and tree immediately.
+The notification and the Actions API may omit PR numbers for a fork.
+An empty list still requires a unique live match. Each nonempty list must
+identify that same PR unambiguously. The comparison must have been created
+at or after the PR, even if a branch and its commit were reused. If both
+lists are empty, the probe checks the PR's event history for a subsequent
+closure, reopening or base change. It labels the match as inferred. Do
+not count such a match as evidence that this PR triggered the comparison.
+
+Initial discovery shares three retries, waiting 2, 4 and 8 seconds. This
+covers a missing list match, pending merge, stale parents, recognized
+timeouts, HTTP 408, 500, 502, 503 or 504, and a 404 for a new run or
+test merge commit. Every retry starts with the comparison and preserves
+the source and any PR number already found. Conflicting identities,
+permission errors, merge conflicts and a moved base stop the check.
+Unclassified CLI failures, including generic connectivity errors, stop
+immediately. Tree reads and the final verification have no retries. The
+final check must confirm the same comparison source, PR, live `dev`,
+test merge and tree.
 
 The probe also checks the experiment and round records covered by
 [#77](https://github.com/zhoubay/hack-af/pull/77). Changes to `submission/`,

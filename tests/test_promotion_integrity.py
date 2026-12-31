@@ -16,10 +16,17 @@ SCRIPT = compile(dedent(SOURCE.split("python3 -IB - <<'PY'\n")[1].split("\n     
 REPO = {"id": 1512530323, "full_name": "zhoubay/hack-af"}
 BASE, HEAD, MERGE, OLD, NEW, OTHER = (c * 40 for c in "abcdef")
 PULLS = "pulls?state=open&base=dev&per_page=100"
+EVENTS = "issues/27/events?per_page=100"
 RUN = "actions/runs/450"
 WORKFLOW = "actions/workflows/compare.yml"
 REF = "git/ref/heads/dev"
 TREE = f"git/trees/{NEW}?recursive=1"
+MERGE_COMMIT = "git/commits/" + MERGE
+
+
+def http_error(code, *, plain=False):
+    message = f"gh: HTTP {code}" if plain else f"gh: GitHub API error (HTTP {code})"
+    return subprocess.CalledProcessError(1, ["gh", "api"], stderr=(message + "\n").encode())
 
 
 def entry(path, oid="1", directory=False):
@@ -30,9 +37,11 @@ def entry(path, oid="1", directory=False):
 class IntegrityTests(unittest.TestCase):
     def setUp(self):
         self.summary = Path(self.enterContext(TemporaryDirectory())) / "summary"
-        self.env = dict(GITHUB_EVENT_NAME="workflow_run", GITHUB_SHA=BASE, NOTIFIED_HEAD=HEAD,
+        self.notice = dict(id=450, head_sha=HEAD, pull_requests=[])
+        self.event_file = self.summary.with_name("event.json")
+        self.env = dict(GITHUB_EVENT_NAME="workflow_run", GITHUB_SHA=BASE, GITHUB_EVENT_PATH=str(self.event_file),
                         COMPARE_RUN_ID="450", GITHUB_RUN_ID="999", GITHUB_STEP_SUMMARY=str(self.summary))
-        self.pr = dict(number=27, state="open", mergeable=True, merge_commit_sha=MERGE,
+        self.pr = dict(number=27, state="open", mergeable=True, merge_commit_sha=MERGE, created_at="2026-12-30T00:00:00Z",
                        head=dict(sha=HEAD, repo={"id": 81}, ref="topic"),
                        base=dict(sha=OTHER, ref="dev", repo=REPO.copy()))
         path = ".github/workflows/compare.yml"
@@ -42,8 +51,10 @@ class IntegrityTests(unittest.TestCase):
         self.data = {
             WORKFLOW: dict(id=400, path=path, state="active"),
             RUN: dict(id=450, event="pull_request", path=path, workflow_id=400, repository=REPO.copy(),
+                      created_at="2026-12-31T00:00:00Z",
                       head_sha=HEAD, head_repository={"id": 81}, head_branch="topic", pull_requests=[]),
             PULLS: [[dict(number=12, head=dict(sha=OTHER))], [dict(number=27, head=dict(sha=HEAD))]],
+            EVENTS: [[]],
             "pulls/27": self.pr,
             REF: dict(ref="refs/heads/dev", object=dict(type="commit", sha=BASE)),
             "git/commits/" + BASE: dict(sha=BASE, tree=dict(sha=OLD)),
@@ -53,12 +64,15 @@ class IntegrityTests(unittest.TestCase):
         }
 
     def check(self, states=(), error=None, *, publish=True, late=None, initial=None, waits=()):
-        writes, reads = [], []
+        writes, reads, failed = [], [], []
         replies = {path: iter(rows) for path, rows in (initial or {}).items()}
         self.summary.write_text("")
+        self.event_file.write_text(json.dumps({"workflow_run": self.notice}
+                                  if self.env["GITHUB_EVENT_NAME"] == "workflow_run" else {}), encoding="utf-8")
 
-        def fake(cmd, *, timeout, stdin):
+        def fake(cmd, *, timeout, stdin, stderr=None):
             self.assertIs(stdin, subprocess.DEVNULL)
+            self.assertEqual(timeout, 30)
             self.assertEqual(cmd[:2], ["gh", "api"])
             prefix = "repos/zhoubay/hack-af/"
             self.assertTrue(cmd[2].startswith(prefix))
@@ -73,9 +87,13 @@ class IntegrityTests(unittest.TestCase):
                 writes.append(fields["state"])
                 return "{}"
             self.assertIn(path, self.data)
-            self.assertEqual(cmd[3:], ["--paginate", "--slurp"] if path == PULLS else [])
+            self.assertEqual(cmd[3:], ["--paginate", "--slurp"] if path in (PULLS, EVENTS) else [])
             reads.append(path)
             row = next(replies[path], self.data[path]) if path in replies else self.data[path]
+            if isinstance(row, Exception):
+                self.assertIs(stderr, subprocess.PIPE)
+                failed.append(path)
+                raise row
             response = json.dumps(row)
             if path == TREE and late:
                 late()
@@ -89,8 +107,11 @@ class IntegrityTests(unittest.TestCase):
                     exec(SCRIPT, {})
             else:
                 exec(SCRIPT, {})
-                self.assertEqual(reads.count(PULLS), 2 + len(waits))
-                self.assertEqual(reads.count("git/commits/" + MERGE), 2)
+                self.assertEqual(reads.count(WORKFLOW), 2 + len(waits))
+                self.assertEqual(reads.count(PULLS), 2 + len(waits) - failed.count(WORKFLOW) - failed.count(RUN))
+                if not failed:
+                    self.assertEqual(reads.count(MERGE_COMMIT), 2)
+        self.reads = reads
         self.assertEqual(sleep.call_args_list, [call(delay) for delay in waits])
         self.assertEqual(writes, list(states))
         return self.summary.read_text(encoding="utf-8")
@@ -134,8 +155,8 @@ class IntegrityTests(unittest.TestCase):
             self.assertIn(expected, result)
 
     def test_independent_retry_rechecks_original_automatic_run(self):
-        self.env.update(GITHUB_EVENT_NAME="workflow_dispatch", NOTIFIED_HEAD="")
-        self.data[RUN].update(head_repository=REPO, pull_requests=[{"number": 123}])
+        self.env.update(GITHUB_EVENT_NAME="workflow_dispatch")
+        self.data[RUN].update(head_repository=REPO, pull_requests=[{"number": 27}])
         self.pr["head"]["repo"] = REPO
         self.change(".github/workflows")
         self.change("tools")
@@ -143,14 +164,76 @@ class IntegrityTests(unittest.TestCase):
         self.data[RUN]["event"] = "workflow_dispatch"
         self.check(error="PR comparison")
 
+    def test_run_must_belong_to_the_current_pr_even_if_branch_and_sha_are_reused(self):
+        for event in ("workflow_run", "workflow_dispatch"):
+            with self.subTest(event=event), patch.dict(self.env, GITHUB_EVENT_NAME=event):
+                self.data[RUN]["pull_requests"] = [{"number": 123}]
+                for publish in (False, True):
+                    self.check(error="association", publish=publish)
+                    self.assertNotIn(MERGE_COMMIT, self.reads)
+                self.data[RUN]["pull_requests"] = []
+                with patch.dict(self.pr, created_at="2026-12-31T00:00:01Z"):
+                    self.check(error="predates")
+                with patch.dict(self.pr, created_at=self.data[RUN]["created_at"]):
+                    self.assertIn("PR #27", self.check(publish=False))
+
+    def test_ambiguous_or_invalid_associations_never_fall_back_to_a_sha_match(self):
+        for links in (None, {}, [{}], [{"number": True}], [{"number": "27"}],
+                      [{"number": 27}, {"number": 123}]):
+            with self.subTest(links=links), patch.dict(self.data[RUN], pull_requests=links):
+                self.check(error="association")
+        for links in ([{"number": 123}], [{}, {"number": 27}], [{"number": True}], None, [{}]):
+            with self.subTest(notified=links), patch.dict(self.notice, pull_requests=links):
+                self.check(error="association")
+
+    def test_notification_and_rest_associations_are_both_checked(self):
+        self.notice["pull_requests"] = [{"number": 27}]
+        self.assertIn("PR #27", self.check(publish=False))
+        self.assertNotIn(EVENTS, self.reads)
+        # Nested head metadata may move independently. Check the run's own head and live PR.
+        self.data[RUN]["pull_requests"] = [{"number": 27, "head": {"sha": OTHER}}]
+        self.assertIn("PR #27", self.check(publish=False))
+        self.notice["pull_requests"] = [{"number": 123}]
+        self.check(error="association")
+
+    def test_unlinked_fork_comparison_must_follow_the_latest_reopening(self):
+        before = dict(event="closed", created_at="2026-12-30T12:00:00Z")
+        after = dict(event="reopened", created_at="2026-12-31T00:00:01Z")
+        for event in ("workflow_run", "workflow_dispatch"):
+            with self.subTest(event=event), patch.dict(self.env, GITHUB_EVENT_NAME=event):
+                self.data[EVENTS] = [[before], [after]]
+                self.check(error="predates current PR state")
+                self.assertNotIn(MERGE_COMMIT, self.reads)
+                self.data[EVENTS] = [[before], [dict(after, created_at=self.data[RUN]["created_at"])]]
+                result = self.check(publish=False)
+                self.assertIn("Original PR unconfirmed", result)
+                self.assertEqual(self.reads.count(EVENTS), 2)
+        for name in ("closed", "reopened", "base_ref_changed", "automatic_base_change_succeeded"):
+            with self.subTest(late=name):
+                self.check(("pending",), "predates current PR state",
+                           initial={EVENTS: [[[]], [[dict(after, event=name)]]]})
+
+    def test_late_run_association_conflict_cannot_publish_success(self):
+        self.check(("pending",), "association",
+                   late=lambda: self.data[RUN].update(pull_requests=[{"number": 123}]))
+
+    def test_malformed_page_data_cannot_prove_a_unique_match(self):
+        for path in (PULLS, EVENTS):
+            for pages in (None, [], [[], {}]):
+                with self.subTest(path=path, pages=pages), patch.dict(self.data, {path: pages}):
+                    self.check(error="Invalid GitHub API pages")
+
     def test_discovery_refreshes_the_listing_and_test_merge(self):
-        self.data["git/commits/" + OTHER] = dict(sha=OTHER, parents=[dict(sha=BASE), dict(sha=OLD)])
+        self.data["git/commits/" + OTHER] = dict(sha=OTHER, parents=[dict(sha=BASE), dict(sha=OLD)],
+                                                  tree=dict(sha=OLD))
         # The listing lags one push, then GitHub computes the new merge, then
         # still serves the previous merge once. Only the last attempt is valid.
         initial = {PULLS: [self.data[PULLS][:1]],
                    "pulls/27": [dict(self.pr, mergeable=None, merge_commit_sha=None),
                                 dict(self.pr, merge_commit_sha=OTHER)]}
         result = self.check(("pending", "success"), initial=initial, waits=(2, 4, 8))
+        self.assertEqual(self.reads.count(PULLS), 5)
+        self.assertEqual(self.reads.count(MERGE_COMMIT), 2)
         self.assertIn(MERGE, result)
         self.assertNotIn(OTHER, result)
         self.assertIn("Maintenance", self.check(publish=False, initial={PULLS: [self.data[PULLS][:1]]}, waits=(2,)))
@@ -165,6 +248,119 @@ class IntegrityTests(unittest.TestCase):
         ):
             with self.subTest(key=key), patch.dict(obj, {key: value}):
                 self.check(error=error, waits=(2, 4, 8))
+
+    def test_discovery_retries_transient_reads_in_one_shared_budget(self):
+        initial = {RUN: [http_error(404)], PULLS: [http_error(502, plain=True)],
+                   MERGE_COMMIT: [http_error(404)]}
+        result = self.check(publish=False, initial=initial, waits=(2, 4, 8))
+        self.assertIn("Read-only probe", result)
+        self.assertIn("Maintenance", result)
+        self.assertEqual(self.reads.count(PULLS), 4)
+        self.assertEqual(self.reads.count(MERGE_COMMIT), 3)
+        self.assertEqual(self.reads.count("pulls/27"), 3)
+
+    def test_timeouts_and_transient_server_errors_refresh_discovery(self):
+        for path, error in ((WORKFLOW, http_error(500)), (RUN, http_error(503)),
+                            (PULLS, http_error(504)), ("pulls/27", http_error(502)), (EVENTS, http_error(408)),
+                            (REF, subprocess.TimeoutExpired(["gh", "api"], 30))):
+            with self.subTest(path=path):
+                self.check(("pending", "success"), initial={path: [error]}, waits=(2,))
+                self.assertEqual(self.reads.count(path), 3)
+
+    def test_cli_timeouts_and_failed_page_output_do_not_contaminate_a_retry(self):
+        partial = json.dumps([[{"number": 123, "head": {"sha": HEAD}}]]).encode()
+        for message in (b'Get "https://api.github.com/repos/zhoubay/hack-af/pulls": net/http: TLS handshake timeout',
+                        b'gh: Get "https://api.github.com/repos/zhoubay/hack-af/pulls": dial tcp: i/o timeout',
+                        b"gh: Bad gateway\nPlease retry (HTTP 502)\n"):
+            with self.subTest(message=message):
+                error = subprocess.CalledProcessError(1, ["gh", "api"], output=partial, stderr=message)
+                result = self.check(publish=False, initial={PULLS: [error]}, waits=(2,))
+                self.assertIn("PR #27", result)
+                self.assertNotIn("123", result)
+                self.assertEqual(self.reads.count(PULLS), 3)
+
+    def test_discovery_stops_after_http_and_metadata_failures_share_three_delays(self):
+        initial = {RUN: [http_error(404)], PULLS: [[[]]],
+                   "pulls/27": [dict(self.pr, mergeable=None)], MERGE_COMMIT: [http_error(404)]}
+        result = self.check(error="HTTP 404", initial=initial, waits=(2, 4, 8))
+        self.assertEqual(self.reads.count(MERGE_COMMIT), 1)
+        self.assertIn("450", result)
+        self.assertIn("dev", result)
+        self.assertNotIn("Maintenance", result)
+        self.check(error="HTTP 502", initial={PULLS: [http_error(502)] * 4}, waits=(2, 4, 8))
+        self.assertEqual(self.reads.count(PULLS), 4)
+
+    def test_discovery_fails_closed_on_non_transient_errors(self):
+        for path, error in ((RUN, http_error(401)), (MERGE_COMMIT, http_error(403)),
+                            (PULLS, http_error(404)), ("pulls/27", http_error(404)),
+                            (REF, http_error(404)), (WORKFLOW, http_error(404)),
+                            (RUN, http_error(422)), (PULLS, http_error(429)),
+                            (RUN, subprocess.CalledProcessError(1, ["gh"], stderr=b"unknown problem"))):
+            with self.subTest(path=path, stderr=error.stderr):
+                self.check(error="GitHub API", initial={path: [error]})
+                self.assertEqual(self.reads.count(path), 1)
+
+    def test_known_invalid_evidence_stops_before_a_later_read_can_trigger_a_retry(self):
+        for path, invalid, next_path, error in (
+            (WORKFLOW, dict(state="disabled_manually"), RUN, "PR comparison"),
+            ("pulls/27", dict(mergeable=False), EVENTS, "Resolve conflicts"),
+            ("pulls/27", dict(merge_commit_sha="invalid"), EVENTS, "Git object"),
+            (MERGE_COMMIT, dict(parents=[]), REF, "Outdated"),
+            (MERGE_COMMIT, dict(tree={"sha": "invalid"}), REF, "Git object"),
+        ):
+            with self.subTest(path=path, invalid=invalid):
+                initial = {path: [dict(self.data[path], **invalid)], next_path: [http_error(502)]}
+                self.check(error=error, initial=initial)
+                self.assertNotIn(next_path, self.reads)
+
+    def test_late_association_is_checked_before_refreshing_the_listing(self):
+        conflict = dict(self.data[RUN], pull_requests=[{"number": 123}])
+        self.check(error="association", waits=(2,), initial={
+            MERGE_COMMIT: [http_error(404)], RUN: [self.data[RUN], conflict],
+            PULLS: [self.data[PULLS], http_error(502)]})
+        self.assertEqual(self.reads.count(PULLS), 1)
+
+    def test_transient_read_does_not_release_the_pinned_pr_or_source(self):
+        replacement = [[dict(number=28, head=dict(sha=HEAD))]]
+        self.check(error="PR changed", waits=(2,),
+                   initial={MERGE_COMMIT: [http_error(404)], PULLS: [self.data[PULLS], replacement]})
+        old = dict(self.data[RUN], pull_requests=[{"number": 123}])
+        self.check(error="association", waits=(2,), initial={PULLS: [http_error(502)], RUN: [old]})
+        self.env.update(GITHUB_EVENT_NAME="workflow_dispatch")
+        changed = dict(self.data[RUN], head_branch="other")
+        self.check(error="source", waits=(2,), initial={PULLS: [http_error(502)], RUN: [changed]})
+
+    def test_final_verification_and_tree_reads_are_not_retried(self):
+        for path in (RUN, PULLS, "pulls/27", EVENTS, MERGE_COMMIT, REF):
+            with self.subTest(path=path):
+                self.check(("pending",), "HTTP 502", initial={path: [self.data[path], http_error(502)]})
+                self.assertEqual(self.reads.count(path), 2)
+        self.check(("pending", "failure"), "HTTP 502", initial={TREE: [http_error(502)]})
+        self.assertEqual(self.reads.count(TREE), 1)
+
+    def test_tree_error_survives_a_second_failure_in_the_final_check(self):
+        for failure, reason in ((dict(self.data[TREE], truncated=True), "Incomplete Git tree"),
+                                (http_error(503), "HTTP 503")):
+            with self.subTest(reason=reason):
+                result = self.check(error="HTTP 502", publish=False,
+                                    initial={TREE: [failure], REF: [self.data[REF], http_error(502)]})
+                self.assertIn(reason, result)
+                self.assertIn("HTTP 502", result)
+                self.assertNotIn("Maintenance", result)
+                self.assertEqual(self.reads.count(TREE), 1)
+                self.assertEqual(self.reads.count(REF), 2)
+
+    def test_diagnostics_do_not_echo_raw_cli_output_or_retry_cancellation(self):
+        for code, message in ((1, b"error connecting to api.github.com"),
+                              (1, b"gh: private diagnostic (HTTP 403)"),
+                              (2, b"gh: private diagnostic (HTTP 502)")):
+            with self.subTest(code=code, message=message):
+                failure = subprocess.CalledProcessError(code, ["gh", "api"], stderr=message)
+                result = self.check(error="GitHub API", publish=False, initial={RUN: [failure]})
+                self.assertIn("GitHub API", result)
+                self.assertNotIn("private diagnostic", result)
+                self.assertNotIn("error connecting", result)
+                self.assertEqual(self.reads.count(RUN), 1)
 
     def test_discovery_never_switches_pr_or_ignores_a_moved_base(self):
         pending = dict(self.pr, mergeable=None, merge_commit_sha=None)
@@ -220,7 +416,8 @@ class IntegrityTests(unittest.TestCase):
     def test_wrong_run_or_ambiguous_pr_never_writes(self):
         for obj, key, value, error in (
             (self.env, "COMPARE_RUN_ID", "450/../jobs", "run ID"),
-            (self.env, "NOTIFIED_HEAD", OTHER, "notification"),
+            (self.notice, "head_sha", OTHER, "notification"),
+            (self.notice, "id", 451, "notification"),
             (self.data[RUN], "id", 451, "PR comparison"),
             (self.data[RUN], "event", "push", "PR comparison"),
             (self.data[RUN], "workflow_id", 401, "PR comparison"),
