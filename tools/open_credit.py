@@ -14,6 +14,15 @@ REVIEWED = {}
 ADOPTION = ("uses", "rewrites", "improves")
 RELATIONS = (*ADOPTION, "replicates", "challenges", "replaces", "compares")
 ROLES = ("idea", "implementation", "integration", "replication", "counterexample")
+# Preserve the literal bot login. Stripping the suffix could credit an unrelated user.
+INTEGRATION_APP = (375041201, "zhoubay-hack-af-agent[bot]")
+
+
+def integration_author(user):
+    """Accept human submitters and this repository's dedicated integration App only."""
+    if user.get("type") == "User":
+        return user.get("id") != INTEGRATION_APP[0] and user.get("login") != INTEGRATION_APP[1]
+    return user.get("type") == "Bot" and (user.get("id"), user.get("login")) == INTEGRATION_APP
 
 
 def _ref(data):
@@ -41,7 +50,7 @@ def _quick(ref, *, client=None, ledger=None, repo=None):
         from tools import improve_review
         quick_experiments.recheck_consent(client, record, ledger=ledger)
         # Manual reviews inspect the original code. The post-merge importer
-        # verifies an owner's prior decision bound to this exact patch.
+        # verifies the recorded decision bound to this exact patch.
         if client is not None and record["snapshot"] is None:
             patch = improve_review.patch_bytes(repo, record["base_commit"], record["candidate_commit"])
             require(sha256(patch).hexdigest() == record["patch_sha256"], "Verify the original Quick code")
@@ -86,6 +95,8 @@ def _identity(repo, client, ref, line, *, ledger=None, submitted=None):
                                    base, candidate, "--", "submission/"), "Expected a predictor change")
         digest = sha256(improve_review.patch_bytes(repo, base, candidate)).hexdigest()
         author = data["user"]
+        if author.get("type") or author["id"] == INTEGRATION_APP[0]:
+            require(integration_author(author), "Unrecognized PR author")
     else:
         source = experiment_archive.fetch(repo, ref["experiment"])
         base, candidate = source["base_commit"], source["candidate_commit"]
@@ -98,10 +109,11 @@ def _identity(repo, client, ref, line, *, ledger=None, submitted=None):
 
 
 def _check_review(row):
-    """Retain the owner's comment IDs and the exact reviewed integration for audit."""
+    """Retain manual or automated decision IDs and the exact reviewed integration."""
+    from tools import attribution_auto
     review = row["review"]
     require(isinstance(review, dict) and set(review) == {"owner_id", "base", "tree", "comments"}
-            and number(review["owner_id"]) != row["target"]["author_id"]
+            and number(review["owner_id"])
             and all(improve_contract._oid(review[k]) for k in ("base", "tree")),
             "Invalid PR review provenance")
     comments = review["comments"]
@@ -110,10 +122,16 @@ def _check_review(row):
             and set(comments) == {s["source"]["ref"]["quick"] for s in sources},
             "Expected a decision for each adopted Quick source")
     ids = set()
-    for item in comments.values():
-        require(isinstance(item, dict) and set(item) == {"id", "binding"}
+    for source in sources:
+        item = comments[source["source"]["ref"]["quick"]]
+        require(isinstance(item, dict) and set(item) in ({"id", "binding"}, {"id", "binding", "method"})
                 and isinstance(item["binding"], str) and re.fullmatch("[a-f0-9]{64}", item["binding"]),
                 "Invalid decision binding")
+        if "method" in item:
+            require(item["method"] in attribution_auto.METHODS and source["kind"] == "uses",
+                    "Unrecognized automatic review")
+        else:
+            require(review["owner_id"] != row["target"]["author_id"], "No manual self-approval")
         ids.add(number(item["id"]))
     require(len(ids) == len(sources) and max(ids) == row["id"], "Invalid decision IDs")
 
@@ -149,9 +167,14 @@ def _validate(row, *, resolved):
             require(set(item) == {"ref", "author_id", "contributor", "base_commit",
                     "candidate_commit", "patch_sha256"}, "Unexpected source fields")
         number(item["author_id"])
-        require(isinstance(item["contributor"], str)
-                and re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9-]{0,38}", item["contributor"])
-                and all(improve_contract._oid(item[k]) for k in ("base_commit", "candidate_commit"))
+        if item["author_id"] == INTEGRATION_APP[0]:
+            require("pr" in item["ref"] and item["contributor"] == INTEGRATION_APP[1],
+                    "Invalid integration App identity")
+        else:
+            require(isinstance(item["contributor"], str)
+                    and re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9-]{0,38}", item["contributor"]),
+                    "Invalid contributor login")
+        require(all(improve_contract._oid(item[k]) for k in ("base_commit", "candidate_commit"))
                 and item["base_commit"] != item["candidate_commit"]
                 and isinstance(item["patch_sha256"], str) and re.fullmatch("[a-f0-9]{64}", item["patch_sha256"]),
                 "Invalid source identity")
