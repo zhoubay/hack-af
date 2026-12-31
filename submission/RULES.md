@@ -2,6 +2,8 @@
 
 The only code is predict.py. It needs NumPy, the standard library and one table
 of aggregate counts, counts.json. Prediction uses no reference files.
+The inherited counts.json SHA-256 is
+`70912a8e97802a515e50f4e575bffd6fae8ed7660280b4d42ebc109132a15b20`.
 
 ## Development statistics
 
@@ -70,8 +72,9 @@ comparison. No new data, fitted weights or changes to sampling were used.
 
 ### Reconsidering runs after decoding
 
-Use the original decoding above as a first pass. Apply at most one of
-the following corrections, in order, before growing any coordinates.
+Start with the decoding above, including the no-core second pass described
+below when applicable. Apply at most one of the following two inherited
+corrections in order, then evaluate continuity before growing coordinates.
 
 1. Scan every window of 19 residues. When at least 12 residues belong
    to AILMFVWYC (the existing burial group) and at most one belongs to
@@ -98,13 +101,57 @@ groups and score bounds are heuristic. The comparison with and without
 each correction uses the same public data. No fitted model, new table,
 sample identifier or reference geometry is used for prediction.
 
+### Helix continuity by nonpolar span count
+
+This experiment builds on the uncapped decoder from #42 and the two
+corrections from #59. It reuses the same nonpolar window mask. A core
+means one contiguous run of marked sites. No new table is used.
+
+* With no core and at least 40% H in the initial decode, add 0.15 per
+  site to the H scores and repeat the decode before the proline-free
+  correction above. The increment matches the magnitude of the existing
+  E offset. The 40% cutoff comes from exploratory development groups where
+  a uniform bonus hurt weak-H chains in combination with the geometry change.
+* With one core, after the earlier corrections, examine each maximal span
+  containing no proline. If it has at least 40 sites and at least two thirds
+  are H, fill from its first through its last H with H, including any E,
+  only if that interval overlaps the core. Forty approximates two 19-site
+  windows. Two thirds asks for a clear majority. These are heuristics.
+* With multiple cores, turn the gap between successive cores into coil
+  only when it is at least three sites long and the gap and six sites on
+  each side are all H. Three allows space to turn. Six preserves the
+  decoder's minimum run length on both sides.
+
+The one-core gate was chosen after broader bridging produced frequent
+losses. Missing a true turn can extend a helix across a loop or strand.
+Nonpolar patches can also split a real long helix. Verify the alternatives
+by removing each correction on the same panel, including all regressions.
+
+OpenAI Codex (GPT-6) proposed, implemented and tested these changes and
+the near-trans geometry below in a user-requested development experiment.
+Choices were informed by public feedback. No fit to case identity,
+external sequence data, learned weights or new reference tables enter
+prediction.
+
 ## Geometry and search
+
+For the three helical torsion states (indices 0 through 2), use a
+near-trans peptide dihedral omega of 179 degrees instead of 180. This
+applies whenever the state is drawn, including coil or retry draws.
+All other states retain 180 degrees. In development analysis the original
+helical states advanced roughly 1.53 to 1.55 angstroms per site versus
+roughly 1.50 to 1.51 for seven-step CA chords divided by seven in long
+reference helices. A one-degree decrease shortens the axial step and
+slightly increases the twist. The alternative 178.5 degrees gave a smaller
+overall gain. Both choices were evaluated against the public panel.
+Small frame changes can alter discrete packing decisions even in short
+blocks. Restoring 180 degrees isolates this change at fixed labels.
 
 rotation(), residue() and extend() advance the N-CA bond frame by ordinary
 internal-coordinate rotations. Distances N-CA, CA-C, C-N and C-O are conventional
 idealized peptide values 1.458, 1.525, 1.329 and 1.231 angstroms. Angles N-CA-C,
 CA-C-N, C-N-CA and CA-C-O are 111.2, 116.2, 121.7 and 120.8 degrees.
-Peptide bonds are trans. Oxygen is placed opposite the following N in the
+Oxygen is placed opposite the following N in the
 peptide plane. STATES contains my discrete phi/psi examples near the helical,
 extended, polyproline-like and turn regions of the Ramachandran map.
 

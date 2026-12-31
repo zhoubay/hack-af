@@ -5,9 +5,9 @@
       "id": "R001",
       "name": "Choose local labels and contiguous segments",
       "when": "Assign H, E or C labels before placing the backbone.",
-      "basis": "Phase 2 pilot and BNSWT's uncapped helix objective, cited in RULES.md under Secondary structure. Reconsider extensive disagreement with nonpolar windows or an internal gap without proline or predicted strand.",
-      "limits": "Both corrections can bridge real turns. The disagreement cutoff was selected on public development cases, which may also overlap the source of the counts.",
-      "code": {"predict.py": ["AA", "secondary", "hydrophobic_core", "revise_segments", "decode"]},
+      "basis": "Phase 2 pilot and BNSWT's uncapped helix objective, cited in RULES.md under Secondary structure. Use the existing nonpolar windows and first-pass helix coverage to decide when to decode again, bridge an interruption or separate distinct nonpolar spans. See Helix continuity by nonpolar span count in RULES.md.",
+      "limits": "Bridges can erase real turns and strands. Splitting can interrupt real helices. The gates reflect public development feedback and cases may overlap the counts sample.",
+      "code": {"predict.py": ["AA", "secondary", "hydrophobic_core", "refine_helices", "revise_segments", "decode"]},
       "depends_on": [],
       "tables": [
         {
@@ -22,8 +22,8 @@
       "id": "R002",
       "name": "Construct candidate coordinates",
       "when": "Convert a sequence of state indices and the current frame into coordinates.",
-      "basis": "Phase 2 pilot, RULES.md section Geometry and search. The author chose idealized bond parameters and a finite list of example torsion states.",
-      "limits": "The geometry is idealized and excludes side chains. The state list restricts attainable conformations.",
+      "basis": "Phase 2 pilot, RULES.md section Geometry and search. Retain the finite list of torsion states. Use near-trans omega of 179 degrees for states 0 to 2 to reduce axial drift, based on development helix geometry.",
+      "limits": "The geometry is idealized and excludes side chains. The state list restricts attainable conformations. A small frame change can alter downstream packing even in a coil.",
       "code": {"predict.py": ["rotation", "residue", "STATES", "ATOMS", "STEP", "FRAME", "extend"]},
       "depends_on": []
     },

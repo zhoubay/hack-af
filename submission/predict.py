@@ -44,21 +44,48 @@ def hydrophobic_core(sequence):
     return np.pad(np.convolve(windows, np.ones(13, dtype=int), 'full') > 0, 3)
 
 
+def refine_helices(sequence, labels, core):
+    """Distinguish long single stretches from separate nonpolar spans."""
+    edges = np.flatnonzero(np.diff(core, prepend=False, append=False))
+    result = list(labels)
+    if len(edges) >= 4:
+        # Protect a potential turn between two separate hydrophobic cores.
+        for left, right in zip(edges[1::2], edges[2::2]):
+            gap = right - left
+            if gap >= 3 and labels[left-6:right+6] == 'H' * (gap+12):
+                result[left:right] = 'C' * gap
+    elif len(edges):
+        # One core can support continuity through uncertain local evidence.
+        start = 0
+        for span in sequence.split('P'):
+            stop = start + len(span)
+            local = labels[start:stop]
+            if len(span) >= 40 and 3*local.count('H') >= 2*len(span):
+                a, b = start + local.index('H'), start + local.rindex('H') + 1
+                if core[a:b].any():
+                    result[a:b] = 'H' * (b-a)
+            start = stop + 1
+    return ''.join(result)
+
+
 def revise_segments(sequence, helix, strand):
-    """Use the original segmentation to choose at most one correction."""
+    """Correct the initial decoding before evaluating helix continuity."""
     labels = decode(helix, strand)
     core = hydrophobic_core(sequence)
+    # Reconsider weak boundaries only when helices have substantial support.
+    if not core.any() and 5 * labels.count('H') >= 2 * len(sequence):
+        labels = decode(helix + 0.15, strand)
     missed = sum(mark and label != 'H' for mark, label in zip(core, labels))
     if 10 * missed > len(sequence):
         # Re-run the same segment optimizer. Keep the flanking evidence intact.
         h = np.where(core, np.maximum(helix, 1.), helix)
         e = np.where(core, np.minimum(strand, 0.), strand)
-        return decode(h, e)
-    if 'P' not in sequence and 'E' not in labels and 'H' in labels:
+        labels = decode(h, e)
+    elif 'P' not in sequence and 'E' not in labels and 'H' in labels:
         start = labels.index('H')
         stop = labels.rindex('H') + 1
-        return labels[:start] + 'H' * (stop-start) + labels[stop:]
-    return labels
+        labels = labels[:start] + 'H' * (stop-start) + labels[stop:]
+    return refine_helices(sequence, labels, core)
 
 
 def decode(helix, strand):
@@ -110,7 +137,8 @@ def residue(phi, psi):
     """Place a peptide group relative to current CA and N-CA frame."""
     frame_c = rotation(111.2, phi)
     frame_n = frame_c @ rotation(116.2, psi)
-    frame_next = frame_n @ rotation(121.7, 180.)
+    omega = 179. if (phi, psi) in STATES[:3] else 180.
+    frame_next = frame_n @ rotation(121.7, omega)
     carbon = 1.525 * frame_c[:,0]
     oxygen = carbon + 1.231 * (frame_c @ rotation(120.8, psi+180))[:,0]
     nitrogen = carbon + 1.329 * frame_n[:,0]
