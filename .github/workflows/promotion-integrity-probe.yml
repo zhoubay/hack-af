@@ -82,32 +82,56 @@ jobs:
               require(result["sha"] == oid, "Unexpected commit")
               return result
 
-          def current():
+          def find_pr():
               # The run's pull_requests array can be empty for forks or reflect a newer
               # head. A commit status is shared by all PRs on the SHA, even across refs.
               pages = api("pulls?state=open&base=dev&per_page=100", "--paginate", "--slurp")
               matches = [p for page in pages for p in page if sha(p["head"]["sha"]) == head]
+              if not matches:
+                  return None
               require(len(matches) == 1, "Expected exactly one open dev PR on this head")
               number = matches[0]["number"]
               require(type(number) is int and 0 < number < 10**10, "Invalid PR number")
-              for delay in (0, 2, 4, 8):
-                  time.sleep(delay)
-                  pr = api(f"pulls/{number}")
-                  require(pr["number"] == number and pr["state"] == "open"
-                          and project(pr["base"]["repo"]) and pr["base"]["ref"] == "dev"
-                          and pr["head"]["sha"] == head and pr["head"]["repo"]["id"] == origin
-                          and pr["head"]["ref"] == branch, "PR changed or does not match the run")
-                  if pr["mergeable"] is not None:
-                      break
+              return number
+
+          def test_merge(number):
+              pr = api(f"pulls/{number}")
+              require(pr["number"] == number and pr["state"] == "open"
+                      and project(pr["base"]["repo"]) and pr["base"]["ref"] == "dev"
+                      and pr["head"]["sha"] == head and pr["head"]["repo"]["id"] == origin
+                      and pr["head"]["ref"] == branch, "PR changed or does not match the run")
+              if pr["mergeable"] is None:
+                  return None
               require(pr["mergeable"] is True, "No current test merge. Resolve conflicts or retry integrity")
-              merge = sha(pr["merge_commit_sha"])
-              proposed = commit(merge)
-              require([p["sha"] for p in proposed["parents"]] == [base, head], "Outdated test merge")
-              # The PR's recorded base.sha can lag the actual branch tip.
-              ref = api("git/ref/heads/dev")
-              require(ref["ref"] == "refs/heads/dev" and ref["object"]["type"] == "commit"
-                      and ref["object"]["sha"] == base, "dev moved. Dispatch integrity again on dev")
-              return number, merge, sha(proposed["tree"]["sha"])
+              merge = pr["merge_commit_sha"]
+              return commit(merge) if merge is not None else None
+
+          def current(*, discover=False):
+              # A requested event can arrive before the PR list or test merge catches up.
+              # Share one retry budget and never switch PRs or retry the final check.
+              pinned = None
+              for wait in (2, 4, 8, 0):
+                  number = find_pr()
+                  require(pinned is None or number == pinned, "PR changed during discovery")
+                  pinned = number
+                  proposed = test_merge(number) if number is not None else None
+                  # The PR's recorded base.sha can lag the actual branch tip.
+                  ref = api("git/ref/heads/dev")
+                  require(ref["ref"] == "refs/heads/dev" and ref["object"]["type"] == "commit"
+                          and ref["object"]["sha"] == base, "dev moved. Dispatch integrity again on dev")
+                  if number is None:
+                      reason = "Expected exactly one open dev PR on this head"
+                  elif proposed is None:
+                      reason = "No current test merge"
+                  else:
+                      parents = [sha(p["sha"]) for p in proposed["parents"]]
+                      if parents == [base, head]:
+                          return number, proposed["sha"], sha(proposed["tree"]["sha"])
+                      require(len(parents) == 2, "Outdated test merge")
+                      reason = "Outdated test merge"
+                  require(discover and wait > 0, reason)
+                  print(f"{reason}. Retrying in {wait}s.")
+                  time.sleep(wait)
 
           def entries(oid):
               tree = api("git/trees/" + sha(oid) + "?recursive=1")
@@ -126,32 +150,38 @@ jobs:
                   print(text, file=out)
 
           def decide(old, new):
+              inputs = ("submission", "records/experiments", "records/rounds")
               protected = (".github/workflows", "tools", "benchmark", "benchmark.sha256", "Makefile")
               for tree in (old, new):
                   require("submission" in tree and tree["submission"][1] == "tree", "Missing submission Git tree")
-              program = old["submission"] != new["submission"]
-              changed = [p for p in protected if old.get(p) != new.get(p)]
-              if program and changed:
+              # A record directory can be absent on either side. Other records are independent.
+              changed_inputs = [p for p in inputs if old.get(p) != new.get(p)]
+              changed_protected = [p for p in protected if old.get(p) != new.get(p)]
+              if changed_inputs:
+                  summary("**Changed inputs** " + ", ".join(f"`{p}/`" for p in changed_inputs) + "\n")
+              if changed_inputs and changed_protected:
                   # Compare the verified merge directly to dev, including removals and
                   # mode changes. The PR files API may describe a different diff.
-                  prefixes = tuple(p + "/" for p in changed)
+                  prefixes = tuple(p + "/" for p in changed_protected)
                   files = sorted(p for p in old.keys() | new.keys()
-                                 if (p in changed or p.startswith(prefixes)) and old.get(p) != new.get(p)
+                                 if (p in changed_protected or p.startswith(prefixes)) and old.get(p) != new.get(p)
                                  and any(p in t and t[p][1] != "tree" for t in (old, new)))
-                  summary("**Split into two PRs.** Keep submission/ separate from the protected paths below.\n")
+                  summary("**Split into two PRs.** Keep the changed inputs separate from the protected paths below.\n")
                   # Indented, escaped file names stay data even with newlines or Markdown.
-                  for name in (files or changed)[:50]:
+                  for name in (files or changed_protected)[:50]:
                       summary("    " + json.dumps(name))
                   if len(files) > 50:
                       summary(f"\nPlus {len(files) - 50} more protected files.")
-                  return "failure", "Split predictor and workflow or evaluator changes into two PRs. See conflicting paths."
+                  return "failure", "Split predictor, experiment or round changes from workflow and evaluator changes. See conflicting paths."
               for tree in (old, new):
                   for name in protected:
                       kind = "blob" if name in ("benchmark.sha256", "Makefile") else "tree"
                       require(name in tree and tree[name][1] == kind, "Missing or invalid protected Git entry")
-              if program:
+              if "submission" in changed_inputs:
                   return "success", "Predictor changes are separate. Public paired evaluation still decides the Full result."
-              return "success", "Maintenance change. Unchanged submission tree. Engineering checks still apply."
+              if changed_inputs:
+                  return "success", "Experiment or round changes are separate. Public paired evaluation still applies."
+              return "success", "Maintenance change. No predictor, experiment or round changes. Engineering checks still apply."
 
           def status(state, description):
               if os.environ["PUBLISH"] == "true":
@@ -161,7 +191,7 @@ jobs:
 
           base = sha(os.environ["GITHUB_SHA"])
           head, origin, branch = source()
-          number, merge, tree = current()
+          number, merge, tree = current(discover=True)
           rid = os.environ["COMPARE_RUN_ID"]
           summary(f"### PR #{number} · [comparison {rid}](https://github.com/{repo}/actions/runs/{rid})\n\n"
                   f"dev {base}  \nhead {head}  \ntest merge {merge}\n")
