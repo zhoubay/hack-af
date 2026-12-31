@@ -144,6 +144,40 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(len(opened), 1)
         client.push.assert_called_once_with(self.repo, "zhoubay/hack-af", branch, head)
 
+    def test_publish_to_a_direct_fork_checks_the_parent_before_pushing(self):
+        identifier, head = self.proposal()
+        client = Mock()
+        project = {"full_name": "zhoubay/hack-af", "private": True}
+        fork = {"full_name": "alice/hack-af", "fork": True, "private": True,
+                "parent": {"full_name": "other/hack-af", "private": True}}
+        branch = "experiment/" + identifier
+
+        def api(path, data=None, *, missing=False):
+            if path == "repos/alice/hack-af":
+                return fork
+            if path.endswith("/git/ref/heads/dev"):
+                return {"ref": "refs/heads/dev", "object": {"type": "commit", "sha": self.base}}
+            if path.endswith("/git/ref/heads/" + branch):
+                if missing:
+                    return None
+                return {"ref": "refs/heads/" + branch, "object": {"type": "commit", "sha": head}}
+            if "/pulls?" in path:
+                return []
+            self.assertEqual(path, "repos/zhoubay/hack-af/pulls")
+            self.assertEqual(data["head"], "alice:" + branch)
+            return dict(number=45, state="open", base=dict(repo=project, ref="dev"),
+                        head=dict(repo=fork, ref=branch, sha=head))
+
+        client.api.side_effect = api
+        for parent in (fork["parent"], dict(project, private=False)):
+            fork["parent"] = parent
+            with self.assertRaisesRegex(submit.improve_publish.PublishError, "direct fork"):
+                submit.publish(self.repo, self.base, head, fork="alice", client=client)
+        client.push.assert_not_called()
+        fork["parent"] = project
+        self.assertTrue(submit.publish(self.repo, self.base, head, fork="alice", client=client).endswith("/45"))
+        client.push.assert_called_once_with(self.repo, "alice/hack-af", branch, head)
+
     def test_same_line_in_both_orders_only_promotion_changes_the_official_tree(self):
         a, first = self.proposal(2)
         b, second = self.proposal(3)

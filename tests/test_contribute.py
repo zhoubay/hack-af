@@ -436,6 +436,17 @@ class RunTests(unittest.TestCase):
             moved = app.dispatch(cli("status", self.run_id, "--online"))
             self.assertEqual(moved["github"], {"status": "pr_changed"})
             client.return_value.api.assert_called_once_with("repos/zhoubay/hack-af/pulls/19")
+            row["pull_request"].update(experiment_commit="e" * 40, round="000001", experiment="20261231-11223344")
+            (trial / "run.json").write_text(json.dumps(data))
+            with patch.object(app, "ci", return_value={"checks": []}) as check:
+                status = app.dispatch(cli("status", self.run_id, "--online"))
+                self.assertEqual(status["experiment"], "20261231-11223344")
+                self.assertEqual(status["round"], "000001")
+            check.assert_called_once_with(19, "e" * 40)
+            with patch.dict(row["pull_request"], experiment_commit=CANDIDATE):
+                (trial / "run.json").write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, "Invalid experiment receipt"):
+                    app.dispatch(cli("status", self.run_id))
             row["research_task"] = "T003"
             (trial / "run.json").write_text(json.dumps(data))
             with self.assertRaisesRegex(ValueError, "does not match"):

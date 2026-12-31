@@ -1,5 +1,7 @@
 """Offline publication tests with a local Git receiver and simulated GitHub API."""
 import hashlib
+import json
+import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -8,7 +10,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from tools import improve_publish as publish
-from tools import improve_review
+from tools import improve_review, rounds
 from tools import trial_links as links
 
 
@@ -62,6 +64,12 @@ class OfflineGitHub:
             self.fork = {"full_name": f"{self.login}/hack-af", "private": True, "fork": True,
                          "parent": {"full_name": UPSTREAM, "private": True}}
             return self.fork
+        if path.startswith(f"repos/{self.login}/hack-af/git/commits/"):
+            sha = path.rsplit("/", 1)[1]
+            fields = publish._git(self.remote, "show", "-s", "--format=%H%n%P%n%B", sha)
+            oid, parents, message = fields.decode().split("\n", 2)
+            return {"sha": oid, "parents": [{"sha": p} for p in parents.split()],
+                    "message": message.strip()}
         if "/git/ref/heads/" in path:
             branch = path.split("/git/ref/heads/")[1]
             ref = "refs/heads/" + branch
@@ -117,8 +125,19 @@ class PublishTests(unittest.TestCase):
         publish._git(self.root, "init", "--quiet", "--template=", str(self.repo))
         publish._git(self.repo, "symbolic-ref", "HEAD", "refs/heads/proposal")
         publish._git(self.root, "init", "--bare", "--quiet", "--template=", str(self.remote))
+        for name in (*rounds.EVALUATOR, "submission/predict.py", "rules/README.md",
+                     "tests/test_predictor_example.py", "tests/test_engineering.py"):
+            path = self.repo / ("benchmark/kit" if name == "benchmark" else name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"# baseline fixture\n")
+        self.opening = self.commit("base")
+        path, data = rounds.next_round(self.repo, self.opening)
+        (self.repo / path).parent.mkdir(parents=True)
+        (self.repo / path).write_bytes(data)
         self.base = self.commit("base")
         publish._git(self.repo, "branch", "dev", self.base)
+        (self.repo / "submission/predict.py").write_bytes(b"# reviewed fixture\n")
+        (self.repo / "tests/test_predictor_new.py").write_bytes(b"# reviewed test\n")
         self.candidate = self.commit("proposal")
         publish._git(self.repo, "bundle", "create", str(self.bundle), "refs/heads/proposal", "^" + self.base)
         self.source = self.root / "checkout"
@@ -209,12 +228,28 @@ class PublishTests(unittest.TestCase):
                 self.submit(harbor=dict(proof, **bad))
         self.assertFalse(self.client.writes)
 
-    def test_owner_pushes_exact_commit_once_and_reuses_pr(self):
+    def test_owner_pushes_only_the_verified_snapshot_once_and_reuses_pr(self):
+        (self.repo / "submission/predict.py").write_bytes(b"# unsaved change\n")
         result = self.submit(notes="secret untrusted prose")
         self.assertTrue(result["created"])
         self.assertEqual(result["url"], "https://github.com/owner/hack-af/pull/7")
         self.assertEqual(result["candidate"], self.candidate)
-        self.assertFalse(self.submit()["created"])
+        head = result["experiment_commit"]
+        self.assertNotEqual(head, self.candidate)
+        self.assertEqual(self.client.prs[0]["head"]["sha"], head)
+        self.assertEqual(publish._git(self.remote, "show", "-s", "--format=%P", head).decode().strip(),
+                         self.base)
+        plan = rounds.review(self.remote, self.base, head, require_promotion=True)
+        self.assertEqual((plan["kind"], plan["number"], plan["experiment"]),
+                         ("experiment", "000001", result["experiment"]))
+        self.assertEqual(rounds.official(self.remote, head), rounds.official(self.repo, self.base))
+        package = rounds.package(self.remote, head, result["experiment"], "000001")
+        self.assertEqual(package, rounds.official(self.repo, self.candidate))
+        self.assertIn("tests/test_predictor_new.py", package)
+        self.assertNotIn("tests/test_engineering.py", package)
+        self.assertIn("records/experiments/" + result["experiment"], self.client.prs[0]["body"])
+        with patch("tools.submit.new_identifier", side_effect=AssertionError):
+            self.assertEqual(self.submit(), dict(result, created=False))
         self.assertEqual([kind for kind, _ in self.client.writes], ["push", "pr"])
         data = self.client.writes[-1][1]
         self.assertEqual(data["head"], "harbor/" + self.candidate)
@@ -224,6 +259,68 @@ class PublishTests(unittest.TestCase):
             self.assertIn(field, data["body"])
         self.assertNotIn("secret", data["body"])
         self.assertEqual(publish._git(self.source, "branch", "--list", "proposal"), b"")
+
+    def test_publisher_rejects_no_round_and_changed_archive_before_writing(self):
+        with patch.object(rounds, "current", side_effect=ValueError("No round")), \
+                self.assertRaisesRegex(publish.PublishError, "open round"):
+            self.submit()
+        self.assertFalse(self.client.writes)
+        result = self.submit()
+        # Even a convincing message cannot substitute for the exact reviewed tree.
+        archive = result["experiment_commit"]
+        message = publish._git(self.remote, "show", "-s", "--format=%B", archive).decode().strip()
+        forged = improve_review._git(self.remote, "commit-tree", self.base + "^{tree}", "-p",
+                                     self.base, "-m", message, timestamp=1700000000).decode().strip()
+        publish._git(self.remote, "update-ref", "refs/heads/" + result["branch"], forged)
+        with self.assertRaisesRegex(publish.PublishError, "overwrite"):
+            self.submit()
+        self.assertEqual([kind for kind, _ in self.client.writes], ["push", "pr"])
+
+    @unittest.skipIf(os.name == "nt", "The proposal reader requires descriptor-relative Linux paths")
+    def test_auto_pr_from_export_through_bundle_to_round_validation(self):
+        """Real CLI, proposal capture, Git bundle and local receiver. Stub only scores and GitHub."""
+        from tools import improve
+
+        proposal = self.root / "export"
+        out = self.root / "run"
+        for name, content in {
+            "submission/predict.py": "# proposal from the reviewed bundle",
+            "submission/RULES.md": "Candidate description",
+            "tests/test_engineering_only.py": "# Never include engineering tests",
+            "base_commit.txt": self.base, "proposal.md": "local only",
+            "experiments.json": '{"test":1}', "ablation.json": '{"test":2}',
+        }.items():
+            path = proposal / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content + "\n")
+        args = improve.options().parse_args(["improve", "--branch", "dev", "--repo", str(self.source),
+                                             "--out", str(out), "--proposal", str(proposal), "--auto-pr"])
+        def fixture_scores(repo, base, candidate, *args):
+            scores = dict(total_cases=1000, wins=1000, ties=0, losses=0)
+            for side, score in [("base", .2), ("candidate", .21)]:
+                scores[side] = dict(reward=score, valid_rate=1, median_runtime_sec=.1,
+                                    submission_sha256=side)
+            return dict(tier="full", scores=scores, review_required=False, rules=self.review["rules"],
+                        sources={"base": {"commit": base}, "candidate": {"commit": candidate}})
+        self.client.login = links.PROJECT.split("/")[0]
+        with patch(__name__ + ".UPSTREAM", links.PROJECT), patch.object(publish, "GitHub", return_value=self.client), \
+                patch.object(improve_review, "_compare", fixture_scores):
+            row, = improve.run(args)["rounds"]
+        self.assertEqual(row, json.loads((out / "run.json").read_bytes())["rounds"][0])
+        self.assertEqual(row["publication"], "created")
+        pr = row["pull_request"]
+        self.assertEqual(pr["candidate"], row["candidate_commit"])
+        head = self.client.prs[0]["head"]["sha"]
+        self.assertEqual(head, pr["experiment_commit"])
+        self.assertEqual(rounds.review(self.remote, self.base, head)["kind"], "experiment")
+        prefix = rounds.experiment_path(pr["experiment"])
+        self.assertEqual(publish._git(self.remote, "show", head + ":" + prefix + "/submission/predict.py"),
+                         (proposal / "submission/predict.py").read_bytes())
+        files = rounds.package(self.remote, head, pr["experiment"], pr["round"])
+        self.assertIn("tests/test_predictor_example.py", files)
+        self.assertNotIn("tests/test_engineering_only.py", files)
+        self.assertNotIn("proposal.md", files)
+        self.assertEqual(rounds.official(self.remote, head), rounds.official(self.repo, self.base))
 
     # Patch only the publisher clock. Git subprocess polling also sleeps.
     @patch("tools.improve_publish.time")

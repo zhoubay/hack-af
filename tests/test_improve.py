@@ -223,7 +223,15 @@ class FlowTests(unittest.TestCase):
         self.assertFalse(self.out.exists())
 
     @patch.object(improve.improve_publish, "GitHub")
+    def test_missing_round_stops_before_paid_work(self, client):
+        with patch.object(improve, "launch") as launch, self.assertRaisesRegex(ValueError, "No round"):
+            self.call("--auto-pr", "--model", "provider/model")
+        launch.assert_not_called()
+        self.assertFalse(self.out.exists())
+
+    @patch.object(improve.improve_publish, "GitHub")
     def test_interrupted_submission_retains_the_host_review(self, client):
+        self.enterContext(patch.object(improve.rounds, "current"))
         result = {"status": "improved", "candidate_commit": "c" * 40, "eligible": True,
                   "delta": .002, "patch_sha256": "b" * 64}
         with patch.object(improve.improve_review, "review", return_value=result), \
@@ -239,6 +247,7 @@ class FlowTests(unittest.TestCase):
 
     @patch.object(improve.improve_publish, "GitHub")
     def test_publication_uses_only_new_host_results(self, client):
+        self.enterContext(patch.object(improve.rounds, "current"))
         result = {"status": "no_improvement", "candidate_commit": "a" * 40,
                   "eligible": False, "delta": 0, "patch_sha256": "a" * 64}
         with patch.object(improve.improve_review, "review", return_value=result) as review, \

@@ -6,7 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 import re
 
-from tools import attempt_evidence, attempts, community, dev_branch, research_refs
+from tools import attempt_evidence, attempts, community, dev_branch, improve_publish, research_refs
 from tools.attempts import number, require
 
 ARCHIVE = Path(__file__).resolve().parents[1] / "records/credits/prs"
@@ -15,10 +15,17 @@ REVIEWED = {}
 
 
 def _validate(row, index):
-    require(isinstance(row, dict) and set(row) == {
+    fields = {
         "format", "pr", "author_id", "contributor", "created_at", "task", "base_commit",
         "candidate_commit", "patch_sha256", "references", "proposal"
-    } and type(row["format"]) is int and row["format"] == 1, "Unexpected PR credit fields")
+    }
+    require(isinstance(row, dict) and row.keys() in (fields, fields | {"experiment_commit"})
+            and type(row["format"]) is int and row["format"] == 1, "Unexpected PR credit fields")
+    if "experiment_commit" in row:
+        require(isinstance(row["experiment_commit"], str)
+                and re.fullmatch("[a-f0-9]{40}", row["experiment_commit"])
+                and row["experiment_commit"] not in (row["base_commit"], row["candidate_commit"]),
+                "Expected a distinct experiment commit")
     number(row["pr"])
     number(row["author_id"])
     require(isinstance(row["contributor"], str) and re.fullmatch(
@@ -82,8 +89,20 @@ def source(client, pr_number, proposal, commits):
                proposal=proposal)
     index = {r["attempt_id"]: r for r in attempts.reviewed()}
     _validate(row, index)
-    require(pr["head"]["ref"] == "harbor/" + row["candidate_commit"]
-            and pr["head"]["sha"] == row["candidate_commit"], "PR candidate changed")
+    require(pr["head"]["ref"] == "harbor/" + row["candidate_commit"], "PR candidate changed")
+    head = pr["head"]["sha"]
+    if pr["body"].startswith("Archive [experiment "):
+        # Previously the branch tip was the reviewed candidate itself. A round
+        # archive has its own immutable head. Bind both IDs in the staged pin.
+        require(head != row["candidate_commit"], "Expected an archive PR")
+        repo = pr["head"]["repo"]["full_name"]
+        require(re.fullmatch(improve_publish._LOGIN + "/hack-af", repo), "Unexpected source repository")
+        identifier, round_number = improve_publish.archive_identity(client, repo, head, row)
+        require(pr["body"].splitlines()[0] == improve_publish.archive_line(repo, head, identifier, round_number),
+                "PR archive changed")
+        row["experiment_commit"] = head
+    else:
+        require(head == row["candidate_commit"], "PR candidate changed")
     require(row["base_commit"] in commits, "Unknown development baseline")
     visible = set(commits[:commits.index(row["base_commit"]) + 1])
     eligible = set()

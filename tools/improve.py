@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 from tools import (dev_branch, experiment_inputs, improve_publish, improve_review, improve_task,
-                   milestone, research_refs, revisions, tiers, trial_links)
+                   milestone, research_refs, revisions, rounds, tiers, trial_links)
 
 
 def seconds(value):
@@ -43,7 +43,7 @@ def options():
     p.add_argument("--runner-image", default="hack-af-runner:rc1")
     p.add_argument("--scorer-image", default="hack-af-scorer:rc1")
     p.add_argument("--auto-pr", action="store_true",
-                   help="Publish eligible work to dev, including trial IDs and a Hub link if available")
+                   help="Submit an eligible Full gain as an experiment PR for the open round on dev")
     remote = sub.add_parser("import-trial", parents=[p],
                             description="Review an authorized Hub trial or an existing local trial on dev.")
     source = remote.add_mutually_exclusive_group(required=True)
@@ -275,6 +275,10 @@ def run(args, *, supervised=False):
         if preview_only:
             return approval
         references = approval["references"]
+    if args.auto_pr:
+        # Fail before importing a trial or starting a paid run. The publisher
+        # checks the round again inside the independently verified bundle.
+        rounds.current(repo, base)
     lineage = experiment_inputs.resolve(repo, base, args.starts, args.references_only, prs=args.reference_prs)
     if __name__ == "__main__" and (args.agent == "session" or lineage):
         # Source reads are finished. Only the host publisher retains a credential.

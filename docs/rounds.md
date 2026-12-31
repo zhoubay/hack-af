@@ -7,6 +7,12 @@ PR adds one directory to `dev`. Only a separate promotion PR changes the officia
 predictor. The owner reviews and merges each PR. Releases still go from this
 repository's `dev` to `main`.
 
+A round is a group of submissions compared against one official starting
+version under the same evaluation conditions. For example, twenty experiments
+can all belong to round `000001`. Archiving any of them leaves the baseline
+unchanged. The number counts community rounds, independently of PR numbers
+and the local iterations requested by `improve --rounds`.
+
 ## Open a round
 
 On a trusted checkout, a maintainer fetches `origin/dev` and runs
@@ -50,7 +56,9 @@ For example, `experiment/20261231-a8f3c291` contains one directory under
 - `experiment.json` holds the round number, method and sources. GitHub assigns the PR number.
 - `submission/` contains the entire program, data and `RULES.md`.
 - `rules/` contains the optional catalog, provenance and readme when present.
-- `tests/` contains the predictor regressions. Engineering tests stay outside the package.
+- `tests/` contains the predictor regressions. Existing tests count towards the
+  package requirement. The tool collects them even if you wrote no new tests.
+  Engineering tests stay outside the package.
 
 After authorization, push the printed branch and open a PR to `zhoubay/hack-af:dev`
 using the [template](../.github/pull_request_template.md). On a trusted publishing
@@ -60,6 +68,11 @@ update the experiment PR. No PR number or score is supplied. To revise a local
 proposal, run `bin/hack-af submit --update 20261231-a8f3c291` and review the
 new commit. This keeps the date of the first submission in local time. After
 archival, start a new ID. Existing `experiments` tag commands remain separate.
+
+The [automatic publisher](improve.md#5-submit-only-after-review) uses the
+same archive layout for an eligible Full gain. It takes the program from
+the reviewed candidate bundle and keeps the original `harbor/<candidate_commit>`
+branch name for trial lookup. The PR head is the separate archive commit.
 
 ## Review the score
 
@@ -104,6 +117,11 @@ promotion closes the round. The next round can then use the new predictor.
 
 ## 中文
 
+一轮是共用同一份官方起点和评测条件的一批投稿。比如有 20 份实验参加第一轮，
+它们都写 `000001`，各自有独立的实验编号。任何一份先收录，其他投稿的比较起点
+都不变。晋级 PR 合入，或维护者直接开启下一轮，这一轮就结束。这里的轮次与
+PR 号、个人在 `improve --rounds` 中指定的本地试验次数分别计数。
+
 1. **开轮**　维护者先获取最新的 `origin/dev`，运行 `bin/hack-af round open`。
    审核输出的差异，推送工具打印的分支并向 `dev` 开 PR。合入后，
    `records/rounds/000001/round.json` 固定这一轮的官方提交、评测程序、数据和环境。
@@ -112,10 +130,13 @@ promotion closes the round. The next round can then use the new predictor.
    直接运行 `bin/hack-af submit` 时，方法指向 `submission/RULES.md`，来源默认记录本轮基线。
    首次投稿使用本地年月日和随机的八位十六进制编号，预览会包含工作区未提交的代码。
    原分支、暂存区和工作区不变。Windows 使用 `bin\hack-af.cmd`。
+   当前工具也会收集已有的预测器测试，检查的是整份实验包是否带测试，不要求每人新写一份。
 3. **确认**　核对预览和作者信息后，推送打印的实验分支，向 `dev` 开 PR。
    也可在已配置发布权限的可信主机上使用打印的 `--confirm` 命令。使用 fork 时指定
    `--base upstream/dev`，发布时加 `--fork 自己的登录名`。合入前可用
    `bin/hack-af submit --update 20261231-a8f3c291` 保留原编号并更新预览。
+   [自动投稿](improve.zh-CN.md#5-审阅后再投稿)沿用相同的实验目录结构，从复核过的候选包取文件。
+   保留 `harbor/<candidate_commit>` 分支名用于反查，提交给 GitHub 的是独立归档版本。
 4. **收录**　在 PR 的 Checks 中查看同一批 1,000 条公开开发样本的双方均分和差值。
    双方预测全部有效时，持平和退步也可审核收录。另一份实验先合入后，按分支保护要求更新
    投稿分支即可。相同轮次和预测器可复用本 PR 的可信成绩。投稿代码或评测条件变化、

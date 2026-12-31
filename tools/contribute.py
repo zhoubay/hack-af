@@ -439,9 +439,18 @@ def outcome(directory, row, online):
                 or pr["base_branch"] != "dev"):
             raise ValueError("Unexpected PR receipt")
         summary["pr"] = f"https://github.com/{PROJECT}/pull/{n}"
+        # Older receipts pushed the measured candidate itself.
+        head = pr.get("experiment_commit", result["candidate_commit"])
+        if not isinstance(head, str) or not re.fullmatch("[0-9a-f]{40}", head):
+            raise ValueError("Invalid PR head")
+        if "experiment_commit" in pr:
+            if (not re.fullmatch(r"[0-9]{8}-[a-f0-9]{8}", pr.get("experiment", ""))
+                    or not re.fullmatch("[0-9]{6}", pr.get("round", "")) or head == pr["candidate"]):
+                raise ValueError("Invalid experiment receipt")
+            summary.update({k: pr[k] for k in ("experiment", "experiment_commit", "round")})
         if online:
             try:
-                summary["github"] = ci(n, result["candidate_commit"])
+                summary["github"] = ci(n, head)
             except (improve_publish.PublishError, ValueError, KeyError, TypeError):
                 summary["github"] = {"status": "unavailable", "hint": "Check PR and Actions read access."}
     return summary

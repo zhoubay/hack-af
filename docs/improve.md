@@ -308,8 +308,9 @@ the dependent round. Multi-round jobs never submit a PR automatically.
 
 ## 5. Submit only after review
 
-With `--auto-pr`, the CLI checks that a credential is present before
-starting a paid trial. GitHub still decides whether writes are permitted.
+With `--auto-pr`, the CLI checks for a credential and an [open submission round](rounds.md)
+before starting a paid trial. Local `--rounds` are iterations of one research
+run. They do not open a community submission round. GitHub still decides whether writes are permitted.
 Inspect `publication` in the round entry in `run.json`. A failed score gate
 gives `not_eligible`. A confirmed PR gives `created` or `reused`. If the run
 stops with `unconfirmed`, look up the branch and PR by `candidate_commit`
@@ -352,8 +353,16 @@ Publication requires a fresh host comparison on **all 1,000 public cases**.
 Both predictors must produce 1,000 valid outputs and the candidate must
 strictly increase mean fixed-residue TM-score over current `dev`. A tie,
 quick or extended result, archived score or static check cannot qualify.
-Only the submission tree, optional catalog and new tests enter the
-commit. GitHub also receives a host summary with the source, job and
+The host packages the verified candidate bundle under `records/experiments/ID/`.
+It includes the complete predictor, the accompanying rules and
+`tests/test_predictor_*.py`. Other test files stay local. The working tree
+and the official predictor are untouched. The `harbor/<candidate_commit>`
+branch still identifies the measured candidate, but the pushed commit is
+the archive. The `pull_request` receipt records `round`, `experiment` and
+`experiment_commit`. Use that last SHA to look up CI. A retry must rebuild
+the exact same archive using its original ID.
+
+GitHub also receives a host summary with the source, job and
 trial IDs and task digest. Local runs have no Hub link. A qualifying
 repeat can add a reference comment on the same PR. Raw experiment notes
 and transcripts stay local.
@@ -363,9 +372,10 @@ branch. It searches all PR targets and states for that branch. Only a single
 matching open PR targeting `dev` can be reused. If a maintainer retargeted,
 closed or updated it, or the branch has multiple PRs, inspect the history
 before retrying. Never overwrite a manually synchronized branch.
-Actions repeats the full gate on the proposed merge when the submission tree
-changes. A maintainer reviews white-box
-compliance, sources and regressions. Only the official `dev` branch can be
+Actions checks the experiment against the frozen round baseline. The Full
+gain above applies to automatic publication. Manual submissions can also
+archive fully valid ties and losses. Only a separate promotion PR changes
+the official predictor after review and a fresh gain. Only the official `dev` branch can be
 proposed for [release to `main`](branch-policy.md).
 
 This local task is separate from the versioned Harbor Hub practice release.

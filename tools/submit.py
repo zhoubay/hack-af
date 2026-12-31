@@ -17,27 +17,23 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
-from tools import dev_branch, improve_publish, replay, revisions, rounds, trial_links
+from tools import dev_branch, improve_publish, improve_review, replay, revisions, rounds, trial_links
 from tools.attempts import encode, require
 from tools.rounds import Blob
 
 _git = revisions._git
 
 
-def _write(repo, *args, data=b"", index=None):
-    env = dict(os.environ)
-    if index:
-        env["GIT_INDEX_FILE"] = str(index)
-    return subprocess.check_output(
-        ["git", "--no-replace-objects", "-C", str(repo), *args], input=data,
-        env=env, timeout=60).decode().strip()
-
-
-def _blob(repo, raw, mode="100644"):
+def check_content(raw):
     raw.decode("utf-8")
     require(b"\0" not in raw and not replay.SENSITIVE.search(raw),
             "Possible credential or binary data. Inspect the files before submitting.")
-    return Blob(mode, _write(repo, "hash-object", "-w", "--stdin", data=raw), len(raw))
+
+
+def _blob(repo, raw, mode="100644"):
+    check_content(raw)
+    oid = improve_review._git(repo, "hash-object", "-w", "--stdin", data=raw).decode().strip()
+    return Blob(mode, oid, len(raw))
 
 
 def _snapshot(repo):
@@ -69,30 +65,71 @@ def _snapshot(repo):
     return files
 
 
+def _tree(repo, base, additions, remove=()):
+    """Assemble a Git tree without touching the contributor's index or checkout."""
+    with TemporaryDirectory() as tmp:
+        index = Path(tmp).resolve() / "index"
+        improve_review._git(repo, "read-tree", base, index=index)
+        records = [f"0 {'0' * 40}\t{path}\0" for path in remove]
+        records += [f"{item.mode} {item.oid}\t{path}\0" for path, item in additions.items()]
+        improve_review._git(repo, "update-index", "-z", "--index-info",
+                            data="".join(records).encode(), index=index)
+        return improve_review._git(repo, "write-tree", index=index).decode().strip()
+
+
 def _branch(repo, base, branch, message, additions, remove=(), previous=None):
     """Build against dev in a private index and publish only the validated local ref."""
     ref = "refs/heads/" + branch
     active = _git(repo, "worktree", "list", "--porcelain").splitlines()
     require(b"branch " + ref.encode() not in active, "The proposal branch is already checked out")
-    with TemporaryDirectory() as tmp:
-        index = Path(tmp).resolve() / "index"
-        _write(repo, "read-tree", base, index=index)
-        records = [f"0 {'0' * 40}\t{path}\0" for path in remove]
-        records += [f"{item.mode} {item.oid}\t{path}\0" for path, item in additions.items()]
-        _write(repo, "update-index", "-z", "--index-info", data="".join(records).encode(), index=index)
-        tree = _write(repo, "write-tree", index=index)
+    tree = _tree(repo, base, additions, remove)
     parents = ["-p", base]
     if previous:
         parents += ["-p", previous]
-    commit = _write(repo, "commit-tree", tree, *parents, "-m", message)
+    commit = _git(repo, "commit-tree", tree, *parents, "-m", message).decode().strip()
     rounds.review(repo, base, commit, require_promotion=True)
-    _write(repo, "update-ref", "--no-deref", ref, commit, previous or "0" * 40)
+    _git(repo, "update-ref", "--no-deref", ref, commit, previous or "0" * 40)
     return branch, commit
+
+
+def new_identifier():
+    return f"{date.today():%Y%m%d}-{secrets.token_hex(4)}"
+
+
+def _experiment(repo, identifier, files, note):
+    prefix = rounds.experiment_path(identifier) + "/"
+    additions = {prefix + k: v for k, v in files.items()}
+    additions[prefix + "experiment.json"] = _blob(repo, encode(note))
+    return additions
+
+
+def from_review(repo, review, identifier, number, frozen):
+    """Build a reproducible archive from an already verified Git bundle, never the working tree."""
+    base, candidate = review["base_commit"], review["candidate_commit"]
+    files = rounds.official(repo, candidate)
+    require(all(rounds.package_path(k) for k in files) and sum(v.size for v in files.values()) <= 2 << 20,
+            "Unexpected or oversized experiment package")
+    for item in files.values():
+        check_content(improve_review._git(repo, "cat-file", "blob", item.oid))
+    note = dict(round=number, method="See submission/RULES.md.",
+                sources=[f"Official baseline {frozen['base']}", f"Reviewed candidate {candidate}",
+                         f"Patch SHA-256 {review['patch_sha256']}"])
+    tree = _tree(repo, base, _experiment(repo, identifier, files, note))
+    message = f"Archive experiment {identifier} for round {number}\n\n" + "\n".join(note["sources"][1:])
+    # Rebuild the same object after a lost push response, even on another day.
+    stamp = int(improve_review._git(repo, "show", "-s", "--format=%ct", candidate))
+    head = improve_review._git(repo, "commit-tree", tree, "-p", base, "-m", message,
+                               timestamp=stamp).decode().strip()
+    plan = rounds.review(repo, base, head)
+    require(plan and plan["kind"] == "experiment" and plan["experiment"] == identifier
+            and rounds.package(repo, head, identifier, number) == files,
+            "Archive does not match the reviewed candidate")
+    return head
 
 
 def submit(repo, base, *, method=None, sources=None, update=None):
     number, frozen = rounds.current(repo, base)
-    identifier = update or f"{date.today():%Y%m%d}-{secrets.token_hex(4)}"
+    identifier = update or new_identifier()
     prefix = rounds.experiment_path(identifier) + "/"
     branch = "experiment/" + identifier
     previous = None
@@ -104,9 +141,8 @@ def submit(repo, base, *, method=None, sources=None, update=None):
     files = _snapshot(repo)
     note = dict(round=number, method=method or old_note.get("method") or "See submission/RULES.md.",
                 sources=sources or old_note.get("sources") or [f"Official baseline {frozen['base']}"])
-    files["experiment.json"] = _blob(repo, encode(note))
     return _branch(repo, base, branch, f"Archive experiment {identifier} for round {number}",
-                   {prefix + k: v for k, v in files.items()}, previous=previous)
+                   _experiment(repo, identifier, files, note), previous=previous)
 
 
 def open_round(repo, base):
@@ -153,7 +189,7 @@ def publish(repo, base, commit, *, fork=None, client=None):
     if fork:
         require(re.fullmatch(improve_publish._LOGIN, fork), "Expected your fork owner")
         target = f"{fork}/hack-af"
-        improve_publish._validate_fork(client.api("repos/" + target), target, client.api("repos/" + project))
+        improve_publish._validate_fork(client.api("repos/" + target), target, project)
     require(improve_publish._tip(client, project, "dev") == base, "Fetch dev, update and preview again")
     head = target.split("/")[0] + ":" + branch
     api = f"repos/{project}/pulls"

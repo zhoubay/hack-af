@@ -59,6 +59,7 @@ class ReferenceTests(unittest.TestCase):
                     refs.check(self.folder, self.task, self.base, self.citations)
 
     def test_direct_improve_previews_before_trial_and_freezes_file(self):
+        self.enterContext(patch.object(improve.rounds, "current"))
         options = ["improve", "--research-task", self.task, "--references", str(self.file),
                    "--out", str(self.folder / "out"), "--auto-pr", "--agent", "oracle"]
         self.enterContext(patch.object(refs.revisions, "_git", return_value=self.base.encode()))

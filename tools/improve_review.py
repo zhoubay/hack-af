@@ -15,7 +15,7 @@ from tools.tiers import SIZES
 from tools import trial_links
 
 
-def _git(repo, *args, data=b"", timestamp=None):
+def _git(repo, *args, data=b"", timestamp=None, index=None):
     # Object operations never check out a tree, invoke a filter or write to
     # the user's index. No SSH, GitHub credentials or ambient git settings.
     env = {
@@ -23,6 +23,8 @@ def _git(repo, *args, data=b"", timestamp=None):
         "GIT_CONFIG_GLOBAL": os.devnull, "GIT_ALLOW_PROTOCOL": "file",
         "GIT_TERMINAL_PROMPT": "0",
     }
+    if index is not None:
+        env["GIT_INDEX_FILE"] = str(index)
     if timestamp is not None:
         for role in ("AUTHOR", "COMMITTER"):
             env[f"GIT_{role}_NAME"] = "hack-af proposal"
@@ -201,7 +203,7 @@ def _markdown(result):
         ])
     lines.extend([
         "", "See [paired evidence](comparison/comparison.md) for rule changes and case statistics.",
-        "PRs require a positive gain on all 1,000 development cases with both sides fully valid.",
+        "Automatic submission requires a Full gain with 1,000 valid predictions on each side.",
         "Agent notes, experiments and ablations are unverified. Proposed tests have not run.",
         "A maintainer still reviews white-box eligibility and provenance.", "",
     ])
