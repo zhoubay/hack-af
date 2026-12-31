@@ -48,6 +48,11 @@ class ImportTests(unittest.TestCase):
         self.comment.update(user=fixture.BOT, body=auto.receipt(fixture.QID, binding, "rules", kind, reason))
         return report["bindings"]
 
+    def test_automatic_proof_uses_merge_parent_even_when_api_base_is_stale(self):
+        self.auto_adoption()
+        self.t.pr["base"]["sha"] = "f" * 40
+        self.assertEqual(self.stage()["imported"], {"42": self.comment["id"]})
+
     def test_automatic_integration_preserves_bot_identity_and_consent(self):
         self.auto_adoption()
         record = quick.get(fixture.QID)

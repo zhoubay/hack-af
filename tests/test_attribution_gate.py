@@ -168,6 +168,81 @@ class EventTests(unittest.TestCase):
         self.assertEqual(self.api.statuses[-1], "success")
         self.assertIn("Decision [rewrites]", self.api.comments[0]["body"])
 
+    def test_push_uses_verified_dev_tip_when_pr_metadata_lags(self):
+        self.env.update(GITHUB_EVENT_NAME="push", PR_NUMBER="12")
+        self.api.pr["base"]["sha"] = "f" * 40
+        old_binding = gate._binding(self.api.pr, record(), [DECLARED])
+        self.api.comments.append(dict(user=BOT, id=22, body=gate.MARKER + "\nPrevious review"))
+        self.api.comments.append(command(old_binding))
+        self.assertFalse(gate.run(self.api, self.env, self.event))
+        reviewed = self.inspect.call_args.args[1]
+        self.assertEqual(reviewed["base"]["sha"], BASE)
+        self.assertEqual(self.api.pr["base"]["sha"], "f" * 40)
+        binding = gate._binding(proposal(), record(), [DECLARED])
+        self.assertIn(f"{gate.COMMAND} {Q} {binding}", self.api.comments[0]["body"])
+        self.api.comments.append(dict(command(binding), id=101))
+        self.assertTrue(gate.run(self.api, self.env, self.event))
+        self.assertEqual(self.api.statuses, ["pending", "failure", "pending", "success"])
+
+    def test_lagging_metadata_cannot_hide_a_moved_dev_or_wrong_target(self):
+        self.api.pr["base"]["sha"] = "f" * 40
+        for change in (dict(ref="main"), dict(sha="broken"), dict(repo=dict(full_name="other/repo"))):
+            with self.subTest(change=change), patch.dict(self.api.pr["base"], change):
+                with self.assertRaises(ValueError):
+                    gate.run(self.api, self.env, self.event)
+        self.api.tip = "f" * 40
+        with self.assertRaisesRegex(ValueError, "Refresh the proposed merge"):
+            gate.run(self.api, self.env, self.event)
+        self.inspect.assert_not_called()
+        self.assertFalse(self.api.writes)
+
+    def test_push_waits_for_new_merge_before_reviewing_once(self):
+        self.env.update(GITHUB_EVENT_NAME="push", PR_NUMBER="12")
+        self.api.pr["base"]["sha"] = "f" * 40
+        self.api.pr["body"] = "Attribution: independent"
+        self.inspect.side_effect = [gate._StaleMerge(), {}]
+
+        def refresh(delay):
+            if delay:
+                self.api.pr["merge_commit_sha"] = "e" * 40
+
+        with patch.object(gate.time, "sleep", side_effect=refresh), patch.object(
+                gate, "_resolve", wraps=gate._resolve) as resolve:
+            self.assertTrue(gate.run(self.api, self.env, self.event))
+        self.assertEqual([call.args[1]["merge_commit_sha"] for call in self.inspect.call_args_list],
+                         [MERGE, "e" * 40])
+        resolve.assert_called_once()
+        self.assertEqual(self.api.writes, ["POST"])
+        self.assertEqual(self.api.statuses, ["pending", "success"])
+
+    def test_stale_merge_cannot_publish_or_retry_beyond_the_limit(self):
+        for event, attempts in (("push", 6), ("pull_request_target", 1)):
+            self.api = FakeGitHub()
+            self.env.update(GITHUB_EVENT_NAME=event, PR_NUMBER="12")
+            self.inspect.reset_mock()
+            self.inspect.side_effect = gate._StaleMerge()
+            with self.subTest(event=event), patch.object(gate.time, "sleep"), patch.object(
+                    gate, "_resolve") as resolve, self.assertRaises(gate._StaleMerge):
+                gate.run(self.api, self.env, self.event)
+            self.assertEqual(self.inspect.call_count, attempts)
+            resolve.assert_not_called()
+            self.assertFalse(self.api.writes)
+            self.assertEqual(self.api.statuses, ["pending", "failure"])
+
+    def test_push_stops_if_submission_changes_during_refresh(self):
+        self.env.update(GITHUB_EVENT_NAME="push", PR_NUMBER="12")
+        self.inspect.side_effect = gate._StaleMerge()
+
+        def change(delay):
+            if delay:
+                self.api.pr["body"] = "Attribution: independent"
+
+        with patch.object(gate.time, "sleep", side_effect=change), self.assertRaisesRegex(ValueError, "PR changed"):
+            gate.run(self.api, self.env, self.event)
+        self.inspect.assert_called_once()
+        self.assertFalse(self.api.writes)
+        self.assertEqual(self.api.statuses, ["pending", "failure"])
+
     def test_advisory_refresh_and_maintenance(self):
         self.env.update(GITHUB_EVENT_NAME="push", PR_NUMBER="12", ATTRIBUTION_MODE="advisory")
         self.assertTrue(gate.run(self.api, self.env, self.event))
@@ -235,6 +310,12 @@ class GitObjectTests(unittest.TestCase):
                 self.assertEqual(pr["attribution_patch"],
                                  gate.sha256(gate.improve_review.patch_bytes(repo, base, head)).hexdigest())
                 self.assertFalse((work / "submission").exists())
+                with patch.dict(pr["base"], sha="f" * 40):
+                    with self.assertRaisesRegex(gate._StaleMerge, "parents"):
+                        gate._inspect(work, pr, [])
+                with patch.dict(pr, merge_commit_sha="f" * 40):
+                    with self.assertRaisesRegex(gate._StaleMerge, "ref"):
+                        gate._inspect(work, pr, [])
                 pr["head"]["sha"] = "e" * 40
                 with self.assertRaisesRegex(ValueError, "parents"):
                     gate._inspect(work, pr, [])
