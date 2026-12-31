@@ -31,62 +31,112 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           COMPARE_RUN_ID: ${{ github.event.workflow_run.id || inputs.compare_run_id }}
-          NOTIFIED_HEAD: ${{ github.event.workflow_run.head_sha }}
           # Keep the old workflow as the only writer during App validation.
           PUBLISH: 'false'
         run: |
           python3 -IB - <<'PY'
           import json, os, re, subprocess, time
+          from datetime import datetime
 
           repo = "zhoubay/hack-af"
           repo_id = 1512530323
           compare_path = ".github/workflows/compare.yml"
 
+          class ProbeError(ValueError):
+              """A local diagnostic safe for the summary. Never include API or CLI output."""
+
+          class Retryable(ProbeError):
+              """Only initial discovery may retry an incomplete or unavailable read."""
+
           def require(ok, message):
               if not ok:
-                  raise ValueError(message)
+                  raise ProbeError(message)
 
           def sha(value):
               require(isinstance(value, str) and re.fullmatch("[0-9a-f]{40}", value), "Invalid Git object ID")
               return value
 
           def api(endpoint, *args):
-              return json.loads(subprocess.check_output(
-                  ["gh", "api", "repos/" + repo + "/" + endpoint, *args],
-                  timeout=30, stdin=subprocess.DEVNULL))
+              try:
+                  raw = subprocess.check_output(
+                      ["gh", "api", "repos/" + repo + "/" + endpoint, *args],
+                      timeout=30, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE)
+              except subprocess.TimeoutExpired:
+                  raise Retryable("GitHub API timeout") from None
+              except subprocess.CalledProcessError as exc:
+                  # gh reports JSON errors as "gh: message (HTTP NNN)" and plain errors
+                  # as "gh: HTTP NNN". Never log the response or infer a code from its body.
+                  message = (exc.stderr or b"").strip()
+                  require(exc.returncode == 1, "GitHub API request failed")
+                  if (message.removeprefix(b"gh: ").startswith(b'Get "https://api.github.com/')
+                          and message.endswith((b"TLS handshake timeout", b"i/o timeout",
+                                                b"timeout awaiting response headers", b"context deadline exceeded"))):
+                      raise Retryable("GitHub API timeout") from None
+                  match = re.fullmatch(rb"gh: (?:HTTP ([0-9]{3})|.+ \(HTTP ([0-9]{3})\))", message, re.S)
+                  if not match or b"\ngh: " in message:
+                      raise ProbeError("GitHub API request failed") from None
+                  code = int(match[1] or match[2])
+                  delayed = code == 404 and endpoint.startswith(("actions/runs/", "git/commits/"))
+                  error = Retryable if delayed or code in (408, 500, 502, 503, 504) else ProbeError
+                  raise error(f"GitHub API returned HTTP {code}") from None
+              return json.loads(raw)
 
           def project(data):
               return data["id"] == repo_id and data["full_name"] == repo
 
+          def created(data):
+              return datetime.strptime(data["created_at"], "%Y-%m-%dT%H:%M:%SZ")
+
+          def association(run):
+              links = run.get("pull_requests")
+              require(isinstance(links, list) and len(links) <= 1, "Invalid or ambiguous PR association")
+              if not links:
+                  return None
+              number = links[0].get("number") if isinstance(links[0], dict) else None
+              require(type(number) is int and 0 < number < 10**10, "Invalid PR association")
+              return number
+
           def source():
-              rid = os.environ["COMPARE_RUN_ID"]
-              require(re.fullmatch("[1-9][0-9]{0,18}", rid), "Expected an automatic comparison run ID")
               workflow = api("actions/workflows/compare.yml")
+              require(workflow["path"] == compare_path and workflow["state"] == "active"
+                      and type(workflow["id"]) is int and workflow["id"] > 0, "Expected an active PR comparison")
               run = api("actions/runs/" + rid)
-              require(workflow["path"] == run["path"] == compare_path and workflow["state"] == "active"
-                      and type(workflow["id"]) is int and 0 < workflow["id"] == run["workflow_id"]
+              require(run["path"] == compare_path and workflow["id"] == run["workflow_id"]
                       and run["id"] == int(rid) and project(run["repository"])
                       and run["event"] == "pull_request", "Expected this repository's PR comparison")
               head = sha(run["head_sha"])
+              linked = association(run)
               if os.environ["GITHUB_EVENT_NAME"] == "workflow_run":
-                  require(head == os.environ["NOTIFIED_HEAD"], "Comparison head differs from notification")
+                  # Inspect the original list. Projecting just the numbers can drop malformed entries.
+                  with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+                      notice = json.load(event)["workflow_run"]
+                  require(notice["id"] == run["id"] and notice["head_sha"] == head,
+                          "Comparison differs from notification")
+                  notified = association(notice)
+                  require(not notified or not linked or notified == linked, "Conflicting PR association")
+                  linked = notified or linked
               else:
                   require(os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch", "Unexpected trigger")
               origin, branch = run["head_repository"]["id"], run["head_branch"]
               require(type(origin) is int and origin > 0 and isinstance(branch, str) and branch,
                       "Missing source repository or branch")
-              return head, origin, branch
+              return (head, origin, branch, created(run)), linked
 
           def commit(oid):
               result = api("git/commits/" + sha(oid))
               require(result["sha"] == oid, "Unexpected commit")
               return result
 
-          def find_pr():
-              # The run's pull_requests array can be empty for forks or reflect a newer
-              # head. A commit status is shared by all PRs on the SHA, even across refs.
-              pages = api("pulls?state=open&base=dev&per_page=100", "--paginate", "--slurp")
-              matches = [p for page in pages for p in page if sha(p["head"]["sha"]) == head]
+          def listing(endpoint):
+              pages = api(endpoint, "--paginate", "--slurp")
+              require(isinstance(pages, list) and pages and all(isinstance(page, list) for page in pages),
+                      "Invalid GitHub API pages")
+              return (item for page in pages for item in page)
+
+          def find_pr(head):
+              # Even with a known PR number, require a unique live head across all refs.
+              pulls = listing("pulls?state=open&base=dev&per_page=100")
+              matches = [p for p in pulls if sha(p["head"]["sha"]) == head]
               if not matches:
                   return None
               require(len(matches) == 1, "Expected exactly one open dev PR on this head")
@@ -94,44 +144,71 @@ jobs:
               require(type(number) is int and 0 < number < 10**10, "Invalid PR number")
               return number
 
-          def test_merge(number):
+          def test_merge(number, head, origin, branch, requested, *, inferred):
               pr = api(f"pulls/{number}")
               require(pr["number"] == number and pr["state"] == "open"
                       and project(pr["base"]["repo"]) and pr["base"]["ref"] == "dev"
                       and pr["head"]["sha"] == head and pr["head"]["repo"]["id"] == origin
                       and pr["head"]["ref"] == branch, "PR changed or does not match the run")
-              if pr["mergeable"] is None:
+              # Forks can have empty association lists. A reused branch and SHA alone
+              # cannot associate a comparison with a PR opened after it ran.
+              require(created(pr) <= requested, "Comparison predates this PR")
+              require(pr["mergeable"] is None or pr["mergeable"] is True,
+                      "No current test merge. Resolve conflicts or retry integrity")
+              merge = pr["merge_commit_sha"] if pr["mergeable"] else None
+              if merge is not None:
+                  sha(merge)
+              if inferred:
+                  # An older PR can be reopened after another PR used this same fork and ref.
+                  for event in listing(f"issues/{number}/events?per_page=100"):
+                      if event["event"] in ("closed", "reopened", "base_ref_changed", "automatic_base_change_succeeded"):
+                          require(created(event) <= requested, "Comparison predates current PR state")
+              if merge is None:
                   return None
-              require(pr["mergeable"] is True, "No current test merge. Resolve conflicts or retry integrity")
-              merge = pr["merge_commit_sha"]
-              return commit(merge) if merge is not None else None
+              proposed = commit(merge)
+              parents = [sha(p["sha"]) for p in proposed["parents"]]
+              require(len(parents) == 2, "Outdated test merge")
+              return merge, sha(proposed["tree"]["sha"]), parents
 
           def current(*, discover=False):
-              # A requested event can arrive before the PR list or test merge catches up.
-              # Share one retry budget and never switch PRs or retry the final check.
-              pinned = None
-              for wait in (2, 4, 8, 0):
-                  number = find_pr()
-                  require(pinned is None or number == pinned, "PR changed during discovery")
-                  pinned = number
-                  proposed = test_merge(number) if number is not None else None
-                  # The PR's recorded base.sha can lag the actual branch tip.
-                  ref = api("git/ref/heads/dev")
-                  require(ref["ref"] == "refs/heads/dev" and ref["object"]["type"] == "commit"
-                          and ref["object"]["sha"] == base, "dev moved. Dispatch integrity again on dev")
-                  if number is None:
-                      reason = "Expected exactly one open dev PR on this head"
-                  elif proposed is None:
-                      reason = "No current test merge"
-                  else:
-                      parents = [sha(p["sha"]) for p in proposed["parents"]]
-                      if parents == [base, head]:
-                          return number, proposed["sha"], sha(proposed["tree"]["sha"])
-                      require(len(parents) == 2, "Outdated test merge")
-                      reason = "Outdated test merge"
-                  require(discover and wait > 0, reason)
-                  print(f"{reason}. Retrying in {wait}s.")
-                  time.sleep(wait)
+              # Pin evidence across attempts, including failures between the listing and
+              # the merge lookup. Never retry a changed identity or the final verification.
+              identity = linked = pinned = None
+              for wait in ((2, 4, 8, 0) if discover else (0,)):
+                  try:
+                      info, related = source()
+                      require(identity is None or identity == info, "Comparison source changed")
+                      identity = info
+                      if related is not None:
+                          require(linked in (None, related) and pinned in (None, related), "Changed PR association")
+                          linked = related
+                      number = find_pr(identity[0])
+                      require(pinned is None or number == pinned, "PR changed during discovery")
+                      pinned = number
+                      require(number is None or linked is None or number == linked, "Wrong PR association")
+                      proposed = test_merge(number, *identity, inferred=linked is None) if number is not None else None
+                      # The PR's recorded base.sha can lag the actual branch tip.
+                      ref = api("git/ref/heads/dev")
+                      require(ref["ref"] == "refs/heads/dev" and ref["object"]["type"] == "commit"
+                              and ref["object"]["sha"] == base, "dev moved. Dispatch integrity again on dev")
+                      if number is None:
+                          raise Retryable("Expected exactly one open dev PR on this head")
+                      if proposed is None:
+                          raise Retryable("No current test merge")
+                      merge, tree, parents = proposed
+                      if parents != [base, identity[0]]:
+                          raise Retryable("Outdated test merge")
+                      return (identity, number, merge, tree), linked
+                  except Retryable as exc:
+                      if not wait:
+                          summary(f"**Comparison {rid}** · {exc}. Retry just the integrity probe on dev "
+                                  f"with run ID {rid} if the PR is still current.")
+                          raise
+                      print(f"{exc}. Retrying in {wait}s.")
+                      time.sleep(wait)
+                  except ProbeError as exc:
+                      summary(f"**Comparison {rid}** · {exc}")
+                      raise
 
           def entries(oid):
               tree = api("git/trees/" + sha(oid) + "?recursive=1")
@@ -190,10 +267,13 @@ jobs:
                       "-f", "state=" + state, "-f", "description=" + description, "-f", "target_url=" + url)
 
           base = sha(os.environ["GITHUB_SHA"])
-          head, origin, branch = source()
-          number, merge, tree = current(discover=True)
           rid = os.environ["COMPARE_RUN_ID"]
-          summary(f"### PR #{number} · [comparison {rid}](https://github.com/{repo}/actions/runs/{rid})\n\n"
+          require(re.fullmatch("[1-9][0-9]{0,18}", rid), "Expected an automatic comparison run ID")
+          verified, linked = current(discover=True)
+          identity, number, merge, tree = verified
+          head = identity[0]
+          label = "Live PR match inferred from the current head. Original PR unconfirmed." if linked is None else ""
+          summary(f"### PR #{number} · [comparison {rid}](https://github.com/{repo}/actions/runs/{rid})\n\n{label}\n"
                   f"dev {base}  \nhead {head}  \ntest merge {merge}\n")
           if os.environ["PUBLISH"] == "false":
               summary("Read-only probe. No commit status will be posted.\n")
@@ -201,9 +281,13 @@ jobs:
           state, description = "failure", "Incomplete Git metadata. Retry the integrity check on dev."
           try:
               state, description = decide(entries(commit(base)["tree"]["sha"]), entries(tree))
+          except Exception as exc:
+              # Record the first failure even if the final metadata read also fails.
+              summary("\n**Tree check failed.** " + (str(exc) if isinstance(exc, ProbeError) else description))
+              raise
           finally:
-              require(current() == (number, merge, tree), "PR or test merge changed. No final status written")
+              require(current()[0] == verified, "PR or test merge changed. No final status written")
               status(state, description)
-              summary("\n" + description)
+          summary("\n" + description)
           require(state == "success", description)
           PY
