@@ -100,6 +100,15 @@ Git trees against live `dev` and lists protected paths for mixed changes.
 The probe has read permissions only. The existing integrity workflow
 remains the sole writer of `Trusted promotion workflow`.
 
+To find the probe for a PR, open its automatic comparison and copy the
+number after `/actions/runs/` in the URL. In the
+[probe runs](https://github.com/zhoubay/hack-af/actions/workflows/promotion-integrity-probe.yml),
+look for `Integrity for compare run <number>`. The probe runs on `dev`,
+so filtering runs by the PR head SHA alone can miss it.
+Manual probes can have the same title. To verify automatic execution,
+check that the event is `workflow_run` and the first attempt succeeded
+without a manual retry.
+
 The notification and the Actions API may omit PR numbers for a fork.
 An empty list still requires a unique live match. Each nonempty list must
 identify that same PR unambiguously. The comparison must have been created
