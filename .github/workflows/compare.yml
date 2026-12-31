@@ -21,6 +21,7 @@ on:
           - full
 
 permissions:
+  actions: read
   contents: read
   pull-requests: read
 
@@ -35,8 +36,8 @@ jobs:
 
   compare:
     needs: merge_tests
-    # Keep manual runs independent of PR tests. A completed measurement can
-    # be reused when only the final score check needs maintainer confirmation.
+    # Manual runs remain advisory. Only round experiments can reuse a prior
+    # measurement after an update to the PR branch.
     if: ${{ !cancelled() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/dev')) }}
     name: ${{ github.event_name == 'pull_request' && 'Measure public predictions' || format('Manual paired evaluation ({0})', inputs.tier) }}
     outputs:
@@ -96,8 +97,12 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
             mode=promotion
             if [[ "$old" == "$new" ]]; then
-              mode=maintenance
-              echo "Unchanged submission tree $old. Skip the paired prediction run."
+              if git -C ../proposed diff --quiet "$BASE" "$MERGE_SHA" -- records/experiments; then
+                mode=maintenance
+                echo "Unchanged submission tree $old. Skip the paired prediction run."
+              else
+                mode=experiment
+              fi
             fi
           fi
           printf 'HEAD_SHA=%s\nMERGE_SHA=%s\nMODE=%s\n' "$HEAD_SHA" "$MERGE_SHA" "$mode" >> "$GITHUB_ENV"
@@ -136,6 +141,13 @@ jobs:
         run: |
           python3 -IB tools/history.py --repo ../proposed build \
             --tip "$MERGE_SHA" --out build/proposed-history
+      - name: Look up a verified Full result for this experiment and round
+        id: reuse
+        if: env.MODE == 'experiment'
+        working-directory: trusted
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IB tools/round_scores.py >> "$GITHUB_OUTPUT"
       - name: Measure the full PR panel or report a manual comparison
         id: evaluate
         working-directory: trusted
@@ -143,7 +155,7 @@ jobs:
           set -euo pipefail
           case "$GITHUB_EVENT_NAME/$MODE" in
             pull_request/maintenance) mv build/review build/pr; exit 0 ;;
-            pull_request/promotion) flags=(--pr-measurement --tier full --score-output "$GITHUB_OUTPUT") ;;
+            pull_request/experiment|pull_request/promotion) flags=(--pr-measurement --tier full --score-output "$GITHUB_OUTPUT") ;;
             workflow_dispatch/manual) flags=(--tier "$TIER") ;;
             *) exit 1 ;;
           esac
@@ -157,7 +169,7 @@ jobs:
         if: ${{ !cancelled() && hashFiles('trusted/build/pr/comparison.json') != '' }}
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: hack-af-public-pr-${{ env.PR_NUMBER }}-${{ env.MODE }}-${{ env.TIER }}-${{ env.MERGE_SHA }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ steps.reuse.outputs.artifact || format('hack-af-public-pr-{0}-{1}-{2}-{3}-{4}-{5}', env.PR_NUMBER, env.MODE, env.TIER, env.MERGE_SHA, github.run_id, github.run_attempt) }}
           path: |
             trusted/build/pr/comparison.json
             trusted/build/pr/comparison.md
@@ -204,12 +216,12 @@ jobs:
             exit 1
           elif [[ "$MODE" == maintenance ]]; then
             echo "Unchanged submission tree. Static checks passed." >> "$GITHUB_STEP_SUMMARY"
-          elif [[ "$MODE" != promotion || -z "$MEASUREMENT" || -z "$SCORE" ]]; then
+          elif [[ ( "$MODE" != promotion && "$MODE" != experiment ) || -z "$MEASUREMENT" || -z "$SCORE" ]]; then
             echo "**Merge blocked.** Missing Full measurement." >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
       - name: Check out only the trusted base for predictor decisions
-        if: env.MODE == 'promotion'
+        if: env.MODE == 'promotion' || env.MODE == 'experiment'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           ref: ${{ env.BASE }}
@@ -219,8 +231,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: *verify_live
-      - name: Check the Full result and any owner confirmation
-        if: env.MODE == 'promotion'
+      - name: Require full validity for archival and a strict gain for promotion
+        if: env.MODE == 'promotion' || env.MODE == 'experiment'
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
@@ -228,7 +240,7 @@ jobs:
         run: python3 -IB tools/pr_gate.py > "$RUNNER_TEMP/decision.md"
       - name: Recheck all revisions after the decision
         id: current
-        if: ${{ !cancelled() && steps.live.outcome == 'success' && env.MODE == 'promotion' }}
+        if: ${{ !cancelled() && steps.live.outcome == 'success' && (env.MODE == 'promotion' || env.MODE == 'experiment') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: *verify_live
@@ -241,11 +253,11 @@ jobs:
       - name: Never accept a cancellation or skipped verification
         if: >-
           always() && (cancelled() || steps.live.outcome != 'success' ||
-          (env.MODE == 'promotion' && (steps.decide.outcome != 'success' || steps.current.outcome != 'success')))
+          (env.MODE != 'maintenance' && (steps.decide.outcome != 'success' || steps.current.outcome != 'success')))
         run: exit 1
 
   score:
-    # No checkout or token permissions. Mirror the final decision, including ties.
+    # No checkout or token permissions. Mirror the final decision.
     needs: gate
     if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.gate.outputs.score != '' }}
     name: ${{ needs.gate.outputs.score || 'Full development score' }}

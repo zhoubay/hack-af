@@ -60,7 +60,9 @@ jobs:
               protected = ("benchmark", "benchmark.sha256", "tools", "Makefile")
               evaluator = tuple(root[path] for path in protected)
               workflows = trees(root[".github"][1])["workflows"]
-              return root["submission"], (workflows, evaluator)
+              records = trees(root["records"][1]) if "records" in root else {}
+              inputs = root["submission"], records.get("experiments"), records.get("rounds")
+              return inputs, (workflows, evaluator)
 
           def current():
               for delay in (0, 2, 4, 8):
@@ -85,10 +87,10 @@ jobs:
               program, trusted = inspect(base)
               proposed, definitions = inspect(merge, [base, head])
               require(program == proposed or trusted == definitions,
-                      "Separate workflow and evaluator updates from predictor changes")
+                      "Separate workflow and evaluator updates from predictors, experiments and rounds")
               require(current() == merge, "Test merge changed")
           except Exception:
-              status("failure", "Refresh the PR and separate evaluator or workflow changes from predictor changes")
+              status("failure", "Refresh the PR and separate evaluator or workflow changes from predictors, experiments and rounds")
               raise
-          status("success", "Predictor updates are separate from evaluator and workflow changes")
+          status("success", "Predictors, experiments and rounds are separate from evaluator and workflow changes")
           PY
