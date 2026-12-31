@@ -102,6 +102,7 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(self.git("show", f"{first}:{prefix}/submission/predict.py"), "X = 2")
         files = rounds.package(self.repo, revised, identifier, "000001")
         self.assertIn("tests/test_predictor_extra.py", files)
+        self.assertNotIn("tests/test_predictor_rule.py", files)
         self.assertIn("submission/extra.py", files)
         self.assertIn("rules/provenance.md", files)
         self.assertNotIn("unrelated.txt", files)
@@ -195,7 +196,10 @@ class ExperimentTests(unittest.TestCase):
         _, win = submit.promote(self.repo, both, b)
         promoted = self.merge(both, win)
         self.assertEqual(rounds.review(self.repo, both, promoted)["experiment"], b)
-        self.assertEqual(rounds.official(self.repo, promoted), rounds.package(self.repo, both, b, "000001"))
+        self.assertEqual(self.git("rev-parse", f"{promoted}:submission"),
+                         self.git("rev-parse", f"{both}:{rounds.experiment_path(b)}/submission"))
+        self.assertEqual(rounds.trees(self.repo, promoted, "tests", "rules"),
+                         rounds.trees(self.repo, both, "tests", "rules"))
         self.assertEqual(self.git("show", f"{promoted}:submission/predict.py"), "X = 3")
         self.assertEqual(self.git("show", f"{promoted}:tests/test_engineering.py"), "# unrelated test")
         with self.assertRaisesRegex(ValueError, "closed"):
@@ -204,6 +208,64 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(rounds.current(self.repo, opening)[1]["base"], promoted)
         with self.assertRaises(ValueError):
             submit.promote(self.repo, opening, a)
+
+    def test_optional_tests_belong_to_the_experiment_even_when_names_collide(self):
+        name = "tests/test_predictor_rule.py"
+        # Shared tests can change after the author branched off. Do not collect the old copy.
+        self.base = self.edit(self.base, {name: "# updated shared test\n"})
+        identifier, head = self.proposal()
+        self.assertFalse(any(p.startswith("tests/") for p in rounds.package(self.repo, head, identifier, "000001")))
+        self.write(name, "# Alice\n")
+        a, first = self.proposal()
+        self.write(name, "# Bob\n")
+        b, second = self.proposal(3)
+        both = self.merge(self.merge(self.base, first), second)
+        for experiment, expected in ((a, "# Alice"), (b, "# Bob")):
+            path = rounds.experiment_path(experiment)
+            self.assertEqual(self.git("show", f"{both}:{path}/{name}"), expected)
+        self.assertEqual(self.git("show", f"{both}:{name}"), "# updated shared test")
+        self.write("tests/test_predictor_local.py", "# only on my machine\n")
+        identifier, head = self.proposal(4, include_tests=False)
+        files = rounds.package(self.repo, head, identifier, "000001")
+        self.assertFalse(any(p.startswith("tests/") for p in files))
+        self.assertEqual((self.repo / name).read_text(), "# Bob\n")
+
+    def test_promotion_keeps_later_shared_tests_and_provenance_and_rejects_rollbacks(self):
+        self.write("submission/RULES.md", "New program explanation\n")
+        (self.repo / "submission/model/data.json").unlink()
+        self.write("rules/provenance.md", "Experiment sources\n")
+        self.write("tests/test_predictor_rule.py", "# author's own version\n")
+        self.write("tests/test_predictor_extra.py", "# author's new test\n")
+        identifier, head = self.proposal(sources=["An earlier experiment"])
+        archive = self.merge(self.base, head)
+        # The maintainer updates shared files while the experiment awaits selection.
+        additions = {"tests/test_predictor_after.py": "# shared regression\n",
+                     "tests/test_predictor_rule.py": "# updated shared regression\n",
+                     "rules/provenance.md": "Credit for another contributor\n",
+                     "rules/README.md": "Reviewed documentation\n"}
+        latest = self.edit(archive, additions)
+        self.assertIsNone(rounds.review(self.repo, archive, latest))
+        _, tip = submit.promote(self.repo, latest, identifier)
+        merged = self.merge(latest, tip)
+        self.assertEqual(rounds.review(self.repo, latest, merged, require_promotion=True)["kind"], "promotion")
+        self.assertEqual(set(self.git("diff", "--name-only", latest, merged).splitlines()),
+                         {"submission/predict.py", "submission/RULES.md", "submission/model/data.json",
+                          "records/rounds/000001/promotion.json"})
+        prefix = rounds.experiment_path(identifier)
+        self.assertEqual(rounds.trees(self.repo, merged, "tests", "rules", prefix),
+                         rounds.trees(self.repo, latest, "tests", "rules", prefix))
+        self.assertEqual(self.git("show", f"{merged}:{prefix}/tests/test_predictor_extra.py"), "# author's new test")
+        self.assertEqual(self.git("show", f"{merged}:{prefix}/rules/provenance.md"), "Experiment sources")
+        self.assertEqual(self.git("show", f"{merged}:submission/RULES.md"), "New program explanation")
+        for changes in ({"tests/test_predictor_after.py": None},
+                        {"tests/test_predictor_extra.py": "# author's new test\n"},
+                        {"rules/provenance.md": "Experiment sources\n"},
+                        {"rules/README.md": None}, {"rules/catalog.json": "{}"}):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "Review tests"):
+                rounds.review(self.repo, latest, self.edit(merged, changes), require_promotion=True)
+        # A later maintenance PR can adopt a reviewed test without editing history.
+        adoption = self.edit(merged, {"tests/test_predictor_extra.py": "# reviewed test\n"})
+        self.assertIsNone(rounds.review(self.repo, merged, adoption))
 
     def test_scope_and_append_only_records(self):
         identifier, head = self.proposal()
@@ -214,7 +276,8 @@ class ExperimentTests(unittest.TestCase):
                 {"records/experiments/pr-2.json": None}, {prefix + "/scores.json": "{}"},
                 {prefix + "/experiment.json": json.dumps(dict(note, score=.99))},
                 {prefix + "/experiment.json": json.dumps(dict(note, round="000002"))},
-                {prefix + "/tests/test_predictor_rule.py": None},
+                {prefix + "/tests/test_predictor_rule.py": ""},
+                {prefix + "/tests/test_engineering.py": "# not a predictor test"},
                 {prefix + "/submission/RULES.md": None},
                 {"records/experiments/20260101-00001111/experiment.json": "{}"}]:
             with self.subTest(paths=list(changes)), self.assertRaises(ValueError):
@@ -253,6 +316,8 @@ class ExperimentTests(unittest.TestCase):
         _, first = self.proposal(2)
         identifier, second = self.proposal(3)
         updated = self.merge(self.base, first)
+        self.write("tests/test_predictor_author.py", "# author's regression\n")
+        _, revised = self.proposal(3, update=identifier)
         samples = [SimpleNamespace(id=f"dev{i:04d}", sequence="A"*70) for i in range(1000)]
         panel = ("fixture", [(item.id, 70) for item in samples])
         env = dict(GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="pull_request", GITHUB_REPOSITORY="zhoubay/hack-af",
@@ -266,8 +331,9 @@ class ExperimentTests(unittest.TestCase):
             self.assertIn("none", cmd)
             self.assertIn("--read-only", cmd)
             source = cmd[cmd.index("--mount") + 1].split("src=")[1].split(",dst=")[0]
-            tests.append((Path(source) / "tests/test_predictor_rule.py").read_text())
-            return SimpleNamespace(returncode=0)
+            self.assertEqual([p.name for p in (Path(source) / "tests").iterdir()], ["test_predictor_author.py"])
+            tests.append((Path(source) / "tests/test_predictor_author.py").read_text())
+            return SimpleNamespace(returncode=1 if run == 100 else 0)
 
         def evaluate(source, meta, cases, out, **options):
             calls.append((out.name, len(cases), (source / "predict.py").read_text()))
@@ -282,14 +348,22 @@ class ExperimentTests(unittest.TestCase):
                 patch.object(compare.public, "development_sample", return_value=({"version": "fixture"}, samples)), \
                 patch.object(round_scores, "REVIEW", self.root), patch.object(compare.contest, "evaluate", evaluate), \
                 patch("tools.compare.subprocess.run", side_effect=isolated):
-            for run, base in enumerate((self.base, updated), start=98):
-                merge = self.merge(base, second)
-                env.update(BASE=base, GITHUB_SHA=merge, GITHUB_RUN_ID=str(run))
-                args = SimpleNamespace(repo=self.repo, base=base, candidate=merge, require_head=second,
+            for run, (base, head) in enumerate(((self.base, second), (updated, revised), (updated, revised)), start=98):
+                merge = self.merge(base, head)
+                env.update(BASE=base, HEAD_SHA=head, GITHUB_SHA=merge, GITHUB_RUN_ID=str(run))
+                args = SimpleNamespace(repo=self.repo, base=base, candidate=merge, require_head=head,
                                        limit=1000, check_only=False, pr_measurement=True,
                                        score_output=self.root / f"output-{run}", out=self.root / f"result-{run}",
                                        runner_image="sha256:" + "1"*64, scorer_image="sha256:" + "2"*64)
                 with patch.dict(os.environ, env):
+                    if run == 100:
+                        # A verified Full score never excuses a failing author suite.
+                        with patch.object(round_scores, "verified_result") as reuse, \
+                                self.assertRaisesRegex(ValueError, "regressions failed"):
+                            compare.run(args)
+                        reuse.assert_not_called()
+                        self.assertFalse(args.score_output.exists())
+                        continue
                     self.assertEqual(compare.run(args), 0)
                 fields = dict(line.split("=", 1) for line in args.score_output.read_text().splitlines())
                 result = json.loads((args.out / "comparison.json").read_text())
@@ -297,13 +371,18 @@ class ExperimentTests(unittest.TestCase):
                 self.assertNotIn("promotion_passed", result)
                 self.assertEqual(result["round"]["experiment"], identifier)
                 self.assertEqual(result["sources"]["base"]["commit"], self.initial)
-                self.assertEqual(result["candidate_parents"], [base, second])
+                self.assertEqual(result["candidate_parents"], [base, head])
                 self.assertIn("-0.1000000", fields["score"])
                 self.assertTrue(pr_gate.decide(dict(env, MEASUREMENT=fields["measurement"]))[0])
                 if run == 98:
+                    self.assertEqual(result["author_test_files"], 0)
+                    self.assertIn("No author tests supplied", fields["measurement"])
+                    self.assertFalse(tests)
                     # The separate API/ZIP verifier is covered by test_round_scores.
                     (self.root / "verified.json").write_text(json.dumps(dict(run=run, report=result)))
                 else:
                     self.assertEqual(result["reused"], 98)
+                    self.assertEqual(result["author_test_files"], 1)
+                    self.assertIn("Author tests passed in isolation", fields["measurement"])
         self.assertEqual(len(tests), 2)
         self.assertEqual(calls, [("base", 1000, "X = 1\n"), ("candidate", 1000, "X = 3\n")])

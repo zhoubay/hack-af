@@ -113,8 +113,9 @@ If C combines them, submit C independently, credit both sources and measure
 it against the same baseline. Never add gains against the same base.
 
 The maintainer selects the highest qualifying strict gain. Review behavior,
-clarity, cost and regression tests. The separate promotion must match the
-archived files and improve on live `dev` in a fresh Full run. Recheck any
+clarity, cost and any regression tests. The promotion must match the archived
+`submission/` and improve on live `dev` in a fresh Full run. Preserve the
+latest shared tests and source records. Review additions separately. Recheck any
 moved base or head. [Register the receipt](../records/README.md#record-an-integrated-version)
 after integration. The organizer handles blind evaluation separately.
 

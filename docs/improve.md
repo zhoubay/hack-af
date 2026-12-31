@@ -354,8 +354,9 @@ Both predictors must produce 1,000 valid outputs and the candidate must
 strictly increase mean fixed-residue TM-score over current `dev`. A tie,
 quick or extended result, archived score or static check cannot qualify.
 The host packages the verified candidate bundle under `records/experiments/ID/`.
-It includes the complete predictor, the accompanying rules and
-`tests/test_predictor_*.py`. Other test files stay local. The working tree
+It includes the complete predictor, accompanying rules and any new or
+modified `tests/test_predictor_*.py` files. Author tests are optional.
+Inherited tests and engineering tests stay out of the archive. The working tree
 and the official predictor are untouched. The `harbor/<candidate_commit>`
 branch still identifies the measured candidate, but the pushed commit is
 the archive. The `pull_request` receipt records `round`, `experiment` and

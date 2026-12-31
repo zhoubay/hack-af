@@ -80,6 +80,7 @@ bin/hack-af submit --base upstream/dev --method "说明改动和预期效果" --
 
 核对打印的提交和作者信息，按[投稿说明](rounds.md#中文)推送工具生成的分支并向 `dev` 开 PR。
 每份实验都有独立目录，收录时官方预测器保持不变。
+作者自测可选。预览会收集新增或修改的 `tests/test_predictor_*.py`。想把自测留在本地，可以加 `--no-tests`。
 
 打开 PR 的 **Checks → Public paired evaluation**，查看本轮基线、实验均分和差值。
 双方 1,000 条公开开发样本全部有效后，持平或退步的实验也能审核收录。

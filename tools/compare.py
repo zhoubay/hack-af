@@ -61,14 +61,16 @@ def prepare(repo, base, candidate, temp, head=None, measurement=False):
 
 
 def experiment_tests(repo, data, folder, runner):
-    """Run the archived tests against the nested snapshot, never on the host."""
+    """Run any author tests in isolation. The official suite and Full checks are independent."""
     plan = data["round"]
     files = rounds.package(repo, data["sources"]["candidate"]["commit"],
                            plan["experiment"], plan["number"])
+    tests = {k: v for k, v in files.items() if rounds.TEST.fullmatch(k)}
+    if not tests:
+        return 0
     (folder / "tests").mkdir()
-    for name, blob in files.items():
-        if rounds.TEST.fullmatch(name):
-            (folder / name).write_bytes(revisions._git(repo, "cat-file", "blob", blob.oid))
+    for name, blob in tests.items():
+        (folder / name).write_bytes(revisions._git(repo, "cat-file", "blob", blob.oid))
     (folder / "predictor_tests.py").write_bytes((ROOT / "tools/predictor_tests.py").read_bytes())
     for path in (folder, *folder.rglob("*")):
         path.chmod(0o755 if path.is_dir() else 0o644)
@@ -81,6 +83,7 @@ def experiment_tests(repo, data, folder, runner):
     ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=330)
     if process.returncode:
         raise ValueError("Isolated experiment regressions failed. Check the archived predictor tests.")
+    return len(tests)
 
 
 def grade(plan, temp, out, limit, runner, scorer):
@@ -151,6 +154,10 @@ def promotion_summary(data):
                  score_label(data), "",
                  f"Unrounded mean fixed TM-score {scores['base']['reward']} → {scores['candidate']['reward']}.",
                  f"Frozen baseline `{plan['frozen']['base']}`. Public development data only."]
+        if "author_test_files" in data:
+            count = data["author_test_files"]
+            lines.append(f"Author tests passed in isolation ({count} file{'s' if count != 1 else ''})."
+                         if count else "No author tests supplied (optional).")
         if "reused" in data:
             lines.append(f"Reused the verified Full result from Actions run {data['reused']}.")
         return "\n".join(lines) + "\n"
@@ -192,6 +199,7 @@ def promotion_summary(data):
         lines += ["", " · ".join(links)]
     if plan:
         lines += ["", f"Selected experiment {plan['experiment']} · round {plan['number']}. Fresh comparison against dev."]
+        lines.append("Official tests and rules stay on dev. Review attribution and any test adoption separately.")
     return "\n".join(lines) + "\n"
 
 
@@ -253,7 +261,7 @@ def run(args):
             result = None
             if experiment and measurement:
                 from tools import round_scores
-                experiment_tests(args.repo, data, temp / "candidate", runner)
+                data["author_test_files"] = experiment_tests(args.repo, data, temp / "candidate", runner)
                 result = round_scores.verified_result(data)
             if result is None:
                 result = grade(data, temp, args.out, args.limit, runner, image_id(args.scorer_image))

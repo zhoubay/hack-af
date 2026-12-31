@@ -130,9 +130,10 @@ def package(repo, oid, identifier, number):
             and len({k.lower() for k in files}) == len(files)
             and sum(b.size for b in files.values()) <= 2 << 20,
             "Unexpected experiment file, name collision or oversized package")
-    require(all(k in files and files[k].size for k in ("submission/predict.py", "submission/RULES.md"))
-            and any(TEST.fullmatch(k) and v.size for k, v in files.items()),
-            "Include the complete submission, RULES.md and predictor tests")
+    require(all(k in files and files[k].size for k in ("submission/predict.py", "submission/RULES.md")),
+            "Include the complete submission and RULES.md")
+    require(all(v.size for k, v in files.items() if TEST.fullmatch(k)),
+            "Omit unused predictor tests instead of including empty files")
     require(sum(v.size for k, v in files.items() if k.startswith("submission/")) <= 1 << 20,
             "Submission exceeds 1 MiB")
     return files
@@ -144,12 +145,13 @@ def official(repo, oid):
 
 
 def selection(repo, base, identifier):
-    """Resolve the chosen experiment only from the already merged round."""
+    """Bind the entire archived experiment but install only its submission."""
     number, _ = current(repo, base)
     files = package(repo, base, identifier, number)
     path = experiment_path(identifier)
     marker = f"{ROUNDS}/{number}/promotion.json"
-    return marker, encode(dict(experiment=identifier, tree=trees(repo, base, path)[path])), files
+    program = {p: b for p, b in files.items() if p.startswith("submission/")}
+    return marker, encode(dict(experiment=identifier, tree=trees(repo, base, path)[path])), program
 
 
 def review(repo: Path, base: str, candidate: str, *, require_promotion=False):
@@ -179,12 +181,13 @@ def review(repo: Path, base: str, candidate: str, *, require_promotion=False):
     if predictor and (rounds or require_promotion or latest(repo, base) != "000000"):
         number, frozen = current(repo, base)
         marker = f"{ROUNDS}/{number}/promotion.json"
-        require(rounds == {marker} and all(package_path(p) for p in paths - rounds),
-                "Promote an archived experiment in a separate PR with its promotion record")
+        require(rounds == {marker} and all(p.startswith("submission/") for p in paths - rounds),
+                "Promotion may change only submission/ and its promotion record. "
+                "Review tests, catalogs and provenance separately.")
         note = _json(repo, entries(repo, candidate, marker).get(marker))
         identifier = note.get("experiment")
-        _, expected, files = selection(repo, base, identifier)
-        require(encode(note) == expected and official(repo, candidate) == files,
-                "Promotion must match the archived predictor, rules and tests exactly")
+        _, expected, program = selection(repo, base, identifier)
+        require(encode(note) == expected and entries(repo, candidate, "submission") == program,
+                "Promotion must match the archived submission and promotion record exactly")
         return dict(kind="promotion", number=number, experiment=identifier, frozen=frozen)
     return None

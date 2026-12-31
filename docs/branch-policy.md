@@ -24,7 +24,7 @@ Both sides of every measured PR must have 1,000/1,000 valid public predictions.
 | PR into `dev` | Required comparison | Passing score |
 | --- | --- | --- |
 | One new experiment directory | Frozen official version vs. archived program | Any fully valid result |
-| Selected experiment restored to the official paths | Latest `dev` vs. exact proposed merge | Strictly higher unrounded mean fixed TM-score |
+| Selected `submission/` and its promotion record | Latest `dev` vs. exact proposed merge | Strictly higher unrounded mean fixed TM-score |
 | Round opening or engineering | Static checks and isolated tests | No prediction run |
 
 Manual comparisons and author-reported scores are advisory. A maintainer
@@ -49,7 +49,9 @@ remain advisory and use only the trusted comparison path.
 Git tree identity includes all program-readable files, file modes and
 `RULES.md`. After a branch update, only an experiment with [matching trusted
 evidence](rounds.md#review-the-score) can reuse a measurement. A promotion
-must restore the selected package from the current round and run again.
+must restore exactly the selected `submission/` from the current round and run again.
+It preserves the latest shared tests, rules and provenance. Test adoption
+and changes to shared credits require separate review in a maintenance PR.
 Engineering changes still skip the old base's unit tests so a PR can repair them.
 
 ### Confirm a tie

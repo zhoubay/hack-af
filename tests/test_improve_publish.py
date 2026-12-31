@@ -244,7 +244,9 @@ class PublishTests(unittest.TestCase):
                          ("experiment", "000001", result["experiment"]))
         self.assertEqual(rounds.official(self.remote, head), rounds.official(self.repo, self.base))
         package = rounds.package(self.remote, head, result["experiment"], "000001")
-        self.assertEqual(package, rounds.official(self.repo, self.candidate))
+        expected = rounds.official(self.repo, self.candidate)
+        del expected["tests/test_predictor_example.py"]  # inherited from dev
+        self.assertEqual(package, expected)
         self.assertIn("tests/test_predictor_new.py", package)
         self.assertNotIn("tests/test_engineering.py", package)
         self.assertIn("records/experiments/" + result["experiment"], self.client.prs[0]["body"])
@@ -317,7 +319,7 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(publish._git(self.remote, "show", head + ":" + prefix + "/submission/predict.py"),
                          (proposal / "submission/predict.py").read_bytes())
         files = rounds.package(self.remote, head, pr["experiment"], pr["round"])
-        self.assertIn("tests/test_predictor_example.py", files)
+        self.assertFalse(any(p.startswith("tests/") for p in files))
         self.assertNotIn("tests/test_engineering_only.py", files)
         self.assertNotIn("proposal.md", files)
         self.assertEqual(rounds.official(self.remote, head), rounds.official(self.repo, self.base))

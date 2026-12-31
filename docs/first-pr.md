@@ -113,6 +113,8 @@ bin/hack-af submit --base upstream/dev --method "Describe the change" --source "
 Review the printed commit and follow the [publication steps](rounds.md#submit-from-your-working-tree).
 Use the generated experiment branch for the PR. It contains the full snapshot
 in its own directory, leaving the official predictor unchanged.
+Tests are optional. The preview includes your new or edited
+`tests/test_predictor_*.py` files. Add `--no-tests` to keep them local.
 
 In **Checks → Public paired evaluation**, verify both sides produced 1,000 valid
 predictions. A gain, tie or loss can be archived after review. Only a separate

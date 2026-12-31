@@ -109,6 +109,13 @@ white-box eligibility, provenance and evidence after static checks.
 
 ## Test a predictor
 
+Author tests are optional for round submissions. The preview collects only
+new or edited predictor tests. Add `--no-tests` to keep them local. If you
+include tests, the project runs them against your archived program in
+isolation. The shared suite still runs on the proposed merge. Promotions
+keep shared tests and provenance intact. Propose a useful test or a credit
+update in a [separate maintenance PR](docs/rounds.md#review-tests-and-sources-separately).
+
 Keep `make test` offline and independent of NumPy and Docker. For tests
 that import the predictor, use a standalone `tests/test_predictor_*.py`
 file. Follow the [R005 example](tests/test_predictor_r005_first_block_compactness.py)

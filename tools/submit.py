@@ -36,11 +36,26 @@ def _blob(repo, raw, mode="100644"):
     return Blob(mode, oid, len(raw))
 
 
-def _snapshot(repo):
-    """Read the working files, including new tests. Do not apply hooks or clean filters."""
+def _inherited_tests(repo, base, *, working=False):
+    """Do not turn shared tests into author tests when dev moves during research."""
+    revisions_to_check = {base}
+    if working:
+        try:
+            revisions_to_check.add(_git(repo, "merge-base", "HEAD", base).decode().strip())
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != 1:  # No common ancestor in a shallow checkout.
+                raise
+    return {(name, item.oid) for rev in revisions_to_check
+            for name, item in rounds.entries(repo, rev, "tests").items() if rounds.TEST.fullmatch(name)}
+
+
+def _snapshot(repo, base, *, include_tests=True):
+    """Read the working program and any author's tests without hooks or clean filters."""
     files = {}
+    tests = ["tests/test_predictor_*.py"] if include_tests else []
+    inherited = _inherited_tests(repo, base, working=True) if include_tests else set()
     names = _git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
-                 "--", "submission/", *rounds.RULES, "tests/test_predictor_*.py")
+                 "--", "submission/", *rounds.RULES, *tests)
     original = rounds.official(repo, "HEAD")
     budget = 2 << 20
     for name in names.split(b"\0")[:-1]:
@@ -51,17 +66,22 @@ def _snapshot(repo):
         if not path.exists():  # Unstaged deletion
             continue
         info = path.lstat()
-        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= budget,
+        limit = 2 << 20 if rounds.TEST.fullmatch(key) else budget
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= limit,
                 "Oversized or linked experiment file")
         with path.open("rb") as stream:
             require(os.path.samestat(info, os.fstat(stream.fileno())), "File changed during submission")
-            raw = stream.read(budget + 1)
-        budget -= len(raw)
-        require(budget >= 0, "Experiment exceeds 2 MiB")
+            raw = stream.read(limit + 1)
+        require(len(raw) <= limit, "Experiment file grew during submission")
         mode = "100755" if info.st_mode & stat.S_IXUSR else "100644"
         if os.name == "nt":
             mode = original[key].mode if key in original else "100644"
-        files[key] = _blob(repo, raw, mode)
+        item = _blob(repo, raw, mode)
+        if (key, item.oid) in inherited:
+            continue
+        budget -= item.size
+        require(budget >= 0, "Experiment exceeds 2 MiB")
+        files[key] = item
     return files
 
 
@@ -106,7 +126,9 @@ def _experiment(repo, identifier, files, note):
 def from_review(repo, review, identifier, number, frozen):
     """Build a reproducible archive from an already verified Git bundle, never the working tree."""
     base, candidate = review["base_commit"], review["candidate_commit"]
-    files = rounds.official(repo, candidate)
+    inherited = _inherited_tests(repo, base)
+    files = {p: item for p, item in rounds.official(repo, candidate).items()
+             if (p, item.oid) not in inherited}
     require(all(rounds.package_path(k) for k in files) and sum(v.size for v in files.values()) <= 2 << 20,
             "Unexpected or oversized experiment package")
     for item in files.values():
@@ -127,7 +149,7 @@ def from_review(repo, review, identifier, number, frozen):
     return head
 
 
-def submit(repo, base, *, method=None, sources=None, update=None):
+def submit(repo, base, *, method=None, sources=None, update=None, include_tests=True):
     number, frozen = rounds.current(repo, base)
     identifier = update or new_identifier()
     prefix = rounds.experiment_path(identifier) + "/"
@@ -138,7 +160,7 @@ def submit(repo, base, *, method=None, sources=None, update=None):
         previous = revisions.commit(repo, "refs/heads/" + branch)
         old_note = rounds._json(repo, rounds.entries(repo, previous, prefix).get(prefix + "experiment.json"))
         require(old_note.get("round") == number, "Submit a new experiment for a new round")
-    files = _snapshot(repo)
+    files = _snapshot(repo, base, include_tests=include_tests)
     note = dict(round=number, method=method or old_note.get("method") or "See submission/RULES.md.",
                 sources=sources or old_note.get("sources") or [f"Official baseline {frozen['base']}"])
     return _branch(repo, base, branch, f"Archive experiment {identifier} for round {number}",
@@ -153,10 +175,10 @@ def open_round(repo, base):
 
 
 def promote(repo, base, identifier):
-    marker, note, files = rounds.selection(repo, base, identifier)
-    remove = rounds.official(repo, base).keys() - files.keys()
+    marker, note, program = rounds.selection(repo, base, identifier)
+    remove = rounds.entries(repo, base, "submission").keys() - program.keys()
     return _branch(repo, base, f"round/promote-{identifier}-{base[:8]}", f"Promote {identifier}",
-                   {**files, marker: _blob(repo, note)}, remove)
+                   {**program, marker: _blob(repo, note)}, remove)
 
 
 def publish(repo, base, commit, *, fork=None, client=None):
@@ -231,12 +253,13 @@ def main():
     send.add_argument("--method", help="Short method description (default: reference submission/RULES.md)")
     send.add_argument("--source", action="append", help="Credit an input or reference. Repeat for more.")
     send.add_argument("--update", metavar="ID", help="Revise your local proposal, preserving its original ID")
+    send.add_argument("--no-tests", action="store_true", help="Keep new or modified predictor tests local")
     send.add_argument("--confirm", metavar="SHA", help="Push the reviewed preview and open or update its dev PR")
     send.add_argument("--fork", metavar="OWNER", help="Existing direct fork to use with --confirm")
     maintain = commands.add_parser("round", help="Prepare a maintainer PR")
     actions = maintain.add_subparsers(dest="action", required=True)
     opening = actions.add_parser("open", help="Pin the next official baseline and public evaluation")
-    promotion = actions.add_parser("promote", help="Restore a selected, already archived experiment")
+    promotion = actions.add_parser("promote", help="Install only the submission from an archived experiment")
     promotion.add_argument("experiment", metavar="ID")
     for command in (send, opening, promotion):
         command.add_argument("--base", default=dev_branch.DEFAULT, help="Fetched dev branch (default: origin/dev)")
@@ -245,11 +268,13 @@ def main():
         base = revisions.commit(ROOT, dev_branch.ref(args.base, for_pr=True))
         if args.command == "submit":
             if args.confirm:
-                require(not (args.method or args.source or args.update), "Confirm the preview separately")
+                require(not (args.method or args.source or args.update or args.no_tests),
+                        "Confirm the preview separately")
                 print(publish(ROOT, base, args.confirm, fork=args.fork))
                 return
             require(not args.fork, "Select a fork only when publishing")
-            branch, commit = submit(ROOT, base, method=args.method, sources=args.source, update=args.update)
+            branch, commit = submit(ROOT, base, method=args.method, sources=args.source, update=args.update,
+                                    include_tests=not args.no_tests)
         elif args.action == "open":
             branch, commit = open_round(ROOT, base)
         else:
@@ -262,6 +287,11 @@ def main():
         if args.command == "submit":
             print(f"Publish after review: bin/hack-af submit --base {args.base} --confirm {commit}")
         else:
+            if args.action == "promote":
+                path = rounds.experiment_path(args.experiment)
+                print("Keep current tests/ and rules/. Review sources and proposed tests separately.")
+                print(f"git show {base}:{path}/experiment.json")
+                print(f"git ls-tree -r --name-only {base} -- {path}/tests {path}/rules")
             print(f"After review, push {branch} and open a PR into dev.")
     except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError, improve_publish.PublishError) as exc:
         parser.error(str(exc))
