@@ -143,10 +143,9 @@ and grades both predictors in a separate, offline verifier. Project credentials
 stay on the Actions runner. This workflow never calls a hosted model or needs
 access to your agent subscription.
 
-When authorized, open a regular predictor PR against dev. Link the Harbor result
-and explain the change. [GitHub Actions](../.github/workflows/compare.yml) tests
-the proposed merge against its base on 1,000 cases. Both must be fully valid.
-A lower mean blocks merging and an exact tie requires [owner confirmation](branch-policy.md#confirm-a-tie).
+When authorized, [submit a round experiment](rounds.md) and link the Harbor
+result. GitHub Actions independently compares both programs on 1,000 public
+cases. Both must be fully valid. Only a promotion needs a strict gain.
 Harbor results are advisory. They supply no leaderboard score, blind result,
 automatic promotion or experiment tag.
 A [reviewed Quick source](collaboration.md#quick-attribution) can receive
@@ -359,8 +358,8 @@ Harbor 任务中，由独立验证器评测。你的 Agent 留在本机，使用
 再用同一提交发一条新的完整评测申请，合计占两个名额。只剩一个名额时也可直接选完整评测。
 旧版预约按快评计入。
 
-想合入时向 `dev` 发普通 PR。GitHub Actions 独立比较最新基线和拟合并版本的
-1,000 条结果。双方必须全部有效，均分下降禁止合并，平分须由[仓库所有者确认](first-pr.zh-CN.md)。
+获准后可向 `dev` [提交本轮实验](rounds.md#中文)。GitHub Actions 独立评测本轮基线和投稿。
+公开开发集的 1,000 条预测必须全部有效。只有晋级时要求均分严格提升。
 两档 Harbor 结果只供参考，均不产生榜单成绩、实验标签、盲评分数或自动晋级。
 若后续版本采用了快评方法，
 原作者经[审核](collaboration.md#中文)后可在该版本的 Full 成绩下署名，无需另提 PR。

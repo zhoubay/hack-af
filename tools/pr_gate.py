@@ -26,7 +26,8 @@ def measurement(env, data, outcome, summary, report):
     return dict(pr=env["PR_NUMBER"], run=env["GITHUB_RUN_ID"], attempt=env["GITHUB_RUN_ATTEMPT"],
                 base=base, head=head, merge=data["sources"]["candidate"]["commit"],
                 measured=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                report_sha256=sha256(report.read_bytes()).hexdigest(), outcome=outcome, summary=summary)
+                report_sha256=sha256(report.read_bytes()).hexdigest(), outcome=outcome, summary=summary,
+                kind=data.get("round", {}).get("kind", "legacy"))
 
 
 def command(result):
@@ -70,6 +71,18 @@ def decide(env):
             or not result["summary"]):
         raise ValueError("Stale or incomplete PR result")
     summary = result["summary"] + "\n"
+    kind = result["kind"]
+    mode = env.get("MODE")
+    if mode is not None and (mode != kind or mode not in ("experiment", "promotion")):
+        raise ValueError("Measurement does not match the PR type")
+    if kind == "experiment":
+        if result["outcome"] in ("improved", "tie", "regressed"):
+            return True, summary + "**Archive score check passed.**"
+        return False, summary + "**Archive blocked.** Both sides must be fully valid."
+    if kind == "promotion" and result["outcome"] != "improved":
+        return False, summary + "**Promotion blocked.** A fresh, strict gain is required."
+    if kind not in ("legacy", "promotion"):
+        raise ValueError("Unknown measurement type")
     if result["outcome"] == "improved":
         return True, summary + "**Score check passed.**"
     if result["outcome"] in ("regressed", "invalid"):

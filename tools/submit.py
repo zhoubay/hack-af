@@ -1,0 +1,235 @@
+"""Prepare independent experiment, round-opening and promotion PRs without switching branches."""
+from __future__ import annotations
+
+import argparse
+from datetime import date
+import os
+from pathlib import Path
+import re
+import secrets
+import stat
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from urllib.parse import urlencode
+
+ROOT = Path(__file__).resolve().parents[1]
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+
+from tools import dev_branch, improve_publish, replay, revisions, rounds, trial_links
+from tools.attempts import encode, require
+from tools.rounds import Blob
+
+_git = revisions._git
+
+
+def _write(repo, *args, data=b"", index=None):
+    env = dict(os.environ)
+    if index:
+        env["GIT_INDEX_FILE"] = str(index)
+    return subprocess.check_output(
+        ["git", "--no-replace-objects", "-C", str(repo), *args], input=data,
+        env=env, timeout=60).decode().strip()
+
+
+def _blob(repo, raw, mode="100644"):
+    raw.decode("utf-8")
+    require(b"\0" not in raw and not replay.SENSITIVE.search(raw),
+            "Possible credential or binary data. Inspect the files before submitting.")
+    return Blob(mode, _write(repo, "hash-object", "-w", "--stdin", data=raw), len(raw))
+
+
+def _snapshot(repo):
+    """Read the working files, including new tests. Do not apply hooks or clean filters."""
+    files = {}
+    names = _git(repo, "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+                 "--", "submission/", *rounds.RULES, "tests/test_predictor_*.py")
+    original = rounds.official(repo, "HEAD")
+    budget = 2 << 20
+    for name in names.split(b"\0")[:-1]:
+        key = name.decode()
+        path = repo / key
+        require(rounds.package_path(key) and path.resolve() == path and not path.is_symlink(),
+                "Use ordinary submission files, rules and standalone predictor tests only")
+        if not path.exists():  # Unstaged deletion
+            continue
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= budget,
+                "Oversized or linked experiment file")
+        with path.open("rb") as stream:
+            require(os.path.samestat(info, os.fstat(stream.fileno())), "File changed during submission")
+            raw = stream.read(budget + 1)
+        budget -= len(raw)
+        require(budget >= 0, "Experiment exceeds 2 MiB")
+        mode = "100755" if info.st_mode & stat.S_IXUSR else "100644"
+        if os.name == "nt":
+            mode = original[key].mode if key in original else "100644"
+        files[key] = _blob(repo, raw, mode)
+    return files
+
+
+def _branch(repo, base, branch, message, additions, remove=(), previous=None):
+    """Build against dev in a private index and publish only the validated local ref."""
+    ref = "refs/heads/" + branch
+    active = _git(repo, "worktree", "list", "--porcelain").splitlines()
+    require(b"branch " + ref.encode() not in active, "The proposal branch is already checked out")
+    with TemporaryDirectory() as tmp:
+        index = Path(tmp).resolve() / "index"
+        _write(repo, "read-tree", base, index=index)
+        records = [f"0 {'0' * 40}\t{path}\0" for path in remove]
+        records += [f"{item.mode} {item.oid}\t{path}\0" for path, item in additions.items()]
+        _write(repo, "update-index", "-z", "--index-info", data="".join(records).encode(), index=index)
+        tree = _write(repo, "write-tree", index=index)
+    parents = ["-p", base]
+    if previous:
+        parents += ["-p", previous]
+    commit = _write(repo, "commit-tree", tree, *parents, "-m", message)
+    rounds.review(repo, base, commit, require_promotion=True)
+    _write(repo, "update-ref", "--no-deref", ref, commit, previous or "0" * 40)
+    return branch, commit
+
+
+def submit(repo, base, *, method=None, sources=None, update=None):
+    number, frozen = rounds.current(repo, base)
+    identifier = update or f"{date.today():%Y%m%d}-{secrets.token_hex(4)}"
+    prefix = rounds.experiment_path(identifier) + "/"
+    branch = "experiment/" + identifier
+    previous = None
+    old_note = {}
+    if update:
+        previous = revisions.commit(repo, "refs/heads/" + branch)
+        old_note = rounds._json(repo, rounds.entries(repo, previous, prefix).get(prefix + "experiment.json"))
+        require(old_note.get("round") == number, "Submit a new experiment for a new round")
+    files = _snapshot(repo)
+    note = dict(round=number, method=method or old_note.get("method") or "See submission/RULES.md.",
+                sources=sources or old_note.get("sources") or [f"Official baseline {frozen['base']}"])
+    files["experiment.json"] = _blob(repo, encode(note))
+    return _branch(repo, base, branch, f"Archive experiment {identifier} for round {number}",
+                   {prefix + k: v for k, v in files.items()}, previous=previous)
+
+
+def open_round(repo, base):
+    path, data = rounds.next_round(repo, base)
+    number = path.split("/")[-2]
+    return _branch(repo, base, f"round/open-{number}-{base[:8]}", f"Open round {number}",
+                   {path: _blob(repo, data)})
+
+
+def promote(repo, base, identifier):
+    marker, note, files = rounds.selection(repo, base, identifier)
+    remove = rounds.official(repo, base).keys() - files.keys()
+    return _branch(repo, base, f"round/promote-{identifier}-{base[:8]}", f"Promote {identifier}",
+                   {**files, marker: _blob(repo, note)}, remove)
+
+
+def publish(repo, base, commit, *, fork=None, client=None):
+    """Explicit opt-in. Only publish the exact reviewed branch and its packaging history."""
+    require(re.fullmatch("[a-f0-9]{40}", commit) and revisions.commit(repo, commit) == commit,
+            "Confirm the full preview commit")
+    plan = rounds.review(repo, base, commit)
+    require(plan and plan["kind"] == "experiment", "Expected a single experiment preview")
+    identifier = plan["experiment"]
+    branch = "experiment/" + identifier
+    require(revisions.commit(repo, "refs/heads/" + branch) == commit, "Preview changed. Review again.")
+    # Every non-dev ancestor that would be pushed must also be an isolated package.
+    tip = commit
+    history = set()
+    while True:
+        history.add(tip)
+        parents = revisions.parents(repo, tip)
+        require(len(parents) in (1, 2) and (tip != commit or parents[0] == base),
+                "Refresh the preview against the current dev")
+        _git(repo, "merge-base", "--is-ancestor", parents[0], base)
+        prior = rounds.review(repo, parents[0], tip)
+        require(prior and prior["kind"] == "experiment" and prior["experiment"] == identifier,
+                "Unexpected history on the experiment branch")
+        if len(parents) == 1:
+            break
+        tip = parents[1]
+    project = trial_links.PROJECT
+    target = project
+    client = client or improve_publish.GitHub()
+    if fork:
+        require(re.fullmatch(improve_publish._LOGIN, fork), "Expected your fork owner")
+        target = f"{fork}/hack-af"
+        improve_publish._validate_fork(client.api("repos/" + target), target, client.api("repos/" + project))
+    require(improve_publish._tip(client, project, "dev") == base, "Fetch dev, update and preview again")
+    head = target.split("/")[0] + ":" + branch
+    api = f"repos/{project}/pulls"
+    query = urlencode(dict(head=head, state="all", per_page=2))
+    previous = client.api(f"{api}?{query}")
+    require(isinstance(previous, list) and len(previous) <= 1, "Ambiguous proposal history")
+    remote = improve_publish._tip(client, target, branch, missing=True)
+
+    def verify(pr, expected):
+        require(pr["state"] == "open" and pr["base"]["repo"]["full_name"].lower() == project
+                and pr["base"]["ref"] == "dev" and pr["head"]["repo"]["full_name"].lower() == target.lower()
+                and pr["head"]["ref"] == branch and pr["head"]["sha"] == expected
+                and type(pr["number"]) is int and pr["number"] > 0, "Closed, retargeted or stale proposal")
+
+    if previous:
+        verify(previous[0], remote)
+    require(remote in history or (remote is None and not previous), "Branch changed. Inspect the remote first.")
+    if remote != commit:
+        client.push(repo, target, branch, commit)
+    require(improve_publish._tip(client, target, branch) == commit, "Remote head changed")
+    require(improve_publish._tip(client, project, "dev") == base, "Dev moved. Refresh the proposal.")
+    path = rounds.experiment_path(identifier)
+    if previous:
+        pr = client.api(f"{api}/{previous[0]['number']}")
+    else:
+        pr = client.api(api, dict(
+            base="dev", head=head if fork else branch, maintainer_can_modify=False,
+            title=f"Round {plan['number']} experiment {identifier}",
+            body=f"Method and sources in [{path}](https://github.com/{target}/tree/{branch}/{path})."
+                 "\n\nFull public comparison pending. No official predictor change."))
+    verify(pr, commit)
+    return f"https://github.com/{project}/pull/{pr['number']}"
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="hack-af", description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    send = commands.add_parser("submit", help="Prepare an experiment branch for review")
+    send.add_argument("--method", help="Short method description (default: reference submission/RULES.md)")
+    send.add_argument("--source", action="append", help="Credit an input or reference. Repeat for more.")
+    send.add_argument("--update", metavar="ID", help="Revise your local proposal, preserving its original ID")
+    send.add_argument("--confirm", metavar="SHA", help="Push the reviewed preview and open or update its dev PR")
+    send.add_argument("--fork", metavar="OWNER", help="Existing direct fork to use with --confirm")
+    maintain = commands.add_parser("round", help="Prepare a maintainer PR")
+    actions = maintain.add_subparsers(dest="action", required=True)
+    opening = actions.add_parser("open", help="Pin the next official baseline and public evaluation")
+    promotion = actions.add_parser("promote", help="Restore a selected, already archived experiment")
+    promotion.add_argument("experiment", metavar="ID")
+    for command in (send, opening, promotion):
+        command.add_argument("--base", default=dev_branch.DEFAULT, help="Fetched dev branch (default: origin/dev)")
+    args = parser.parse_args()
+    try:
+        base = revisions.commit(ROOT, dev_branch.ref(args.base, for_pr=True))
+        if args.command == "submit":
+            if args.confirm:
+                require(not (args.method or args.source or args.update), "Confirm the preview separately")
+                print(publish(ROOT, base, args.confirm, fork=args.fork))
+                return
+            require(not args.fork, "Select a fork only when publishing")
+            branch, commit = submit(ROOT, base, method=args.method, sources=args.source, update=args.update)
+        elif args.action == "open":
+            branch, commit = open_round(ROOT, base)
+        else:
+            branch, commit = promote(ROOT, base, args.experiment)
+        print(f"Local preview only · {branch}\nBase {base}\nCommit {commit}")
+        print(_git(ROOT, "diff", "--stat", base, commit).decode())
+        print(f"Review: git diff {base} {commit}")
+        if len(revisions.parents(ROOT, commit)) > 1:
+            print(f"Includes earlier previews. Review history: git log --stat {base}..{commit}")
+        if args.command == "submit":
+            print(f"Publish after review: bin/hack-af submit --base {args.base} --confirm {commit}")
+        else:
+            print(f"After review, push {branch} and open a PR into dev.")
+    except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError, improve_publish.PublishError) as exc:
+        parser.error(str(exc))
+
+
+if __name__ == "__main__":
+    main()

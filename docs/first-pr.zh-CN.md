@@ -71,21 +71,17 @@ bin/hack-af experiments publish --commit "$(git rev-parse HEAD)" --author "$LOGI
 
 按[归档说明](experiment-archive.md#中文说明)确认共享范围，再由所有者导入。标签能保留完整候选，供下一位参与者取用，无需合并。负结果和未测量的失败实验也可以保留。
 
-可以先用 12 条快评结果提交 PR，Full 一栏留作待测。提交前先获取最新的官方基线。如果 `dev` 已前移，在最新版上重新准备候选。最后两条命令可选，供本地预览完整评测。
+参加本轮时，保留研究分支中的工作文件，在本地生成投稿分支。
 
 ```sh
 git fetch upstream dev
-git diff --stat upstream/dev...HEAD
-make compare BASE=upstream/dev CANDIDATE=HEAD TIER=full OUT=build/candidate-full
-cat build/candidate-full/comparison.md
+bin/hack-af submit --base upstream/dev --method "说明改动和预期效果" --source "引用的作者和版本"
 ```
 
-获准发布后用 `git push -u origin HEAD` 推送工作分支，向 **`zhoubay/hack-af:dev`** 发起 PR，填写[模板](../.github/pull_request_template.md)。密钥、日志、私有数据、ZIP 和构建产物均留在本地。
+核对打印的提交和作者信息，按[投稿说明](rounds.md#中文)推送工具生成的分支并向 `dev` 开 PR。
+每份实验都有独立目录，收录时官方预测器保持不变。
 
-**Public paired evaluation** 会对实际拟合并版本和对应基线重新比较。`submission/` 内任何文件变化，包括 `RULES.md`，都会触发全量评测。该目录完全不变时，走维护检查。
-
-在 PR 对应提交的 **Checks** 里查看 **Full 1000**。两组箭头分别显示平均固定残基 TM-score 和有效预测数，左侧为基线，右侧为拟合并版本。括号中是候选分减去基线分，末尾是参与比较的 `dev` 提交号。完整测完但未达标也会显示成绩。取消、版本过期、手动评测和维护检查不会发布这条成绩。打开 **Public paired evaluation** 查看同一轮前 12 条、前 100 条和全部 1,000 条的成绩、结论及运行链接。
-
-双方都必须有 **1,000/1,000 条有效预测**。只按全量未舍入均分判定，提升则通过分数检查，退步则禁止合并。完全平分时，仓库所有者 `@zhoubay` 需将摘要里的整行 `/confirm-tie` 命令单独发为该 PR 的新评论，再到本次 Actions 运行选择 **Re-run failed jobs**，复用原评测结果。编辑旧评论或其他账号代发均无效。PR 提交或 `dev` 更新后须重新评测。重新测量后若仍平分，须[再次确认](branch-policy.md#confirm-a-tie)。
-
-维护者审核证据和来源后决定是否合并。合入后用 `git fetch upstream` 取得新版本。[开发榜](../records/README.md)依据单独审核的回执登记。正式盲评另行组织。
+打开 PR 的 **Checks → Public paired evaluation**，查看本轮基线、实验均分和差值。
+双方 1,000 条公开开发样本全部有效后，持平或退步的实验也能审核收录。
+只有另开的晋级 PR 经核对、与最新 `dev` 全量复测仍有提升且通过审核后，才会更新官方预测器。
+正式盲评另行组织。

@@ -108,19 +108,15 @@ no prediction and cannot authorize a promotion. Use `--json` for automation.
 
 ## Decide what to merge
 
-When A lands first, refresh B and measure only the remaining change against
-the new dev. If C incorporates both open proposals, reviewers can evaluate C
-directly. Do not require A and B to land first. For ties between overlapping
-proposals, review behavior, clarity, cost and tests. Keep the evidence for
-both. Once one lands, an exact tie against dev requires
-[owner confirmation](branch-policy.md#confirm-a-tie) of that new comparison.
+A and B can be [archived in the same round](rounds.md), in either order.
+If C combines them, submit C independently, credit both sources and measure
+it against the same baseline. Never add gains against the same base.
 
-The owner reviews one final merge at a time. Require a current Full check
-and a white-box review. Both sides must be fully valid, with a higher mean
-fixed TM-score or a confirmed tie. Recheck any moved base or head. Integrate through
-`dev`. [Register the receipt](../records/README.md#record-an-integrated-version)
-separately after integration. Never add two gains against the same base.
-The organizer handles blind evaluation separately.
+The maintainer selects the highest qualifying strict gain. Review behavior,
+clarity, cost and regression tests. The separate promotion must match the
+archived files and improve on live `dev` in a fresh Full run. Recheck any
+moved base or head. [Register the receipt](../records/README.md#record-an-integrated-version)
+after integration. The organizer handles blind evaluation separately.
 
 ## Review credit
 

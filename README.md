@@ -101,7 +101,7 @@ bin/hack-af improve --from-commit "$A" --from-commit "$B" --reference-commit "$C
 
 Choose full SHAs or measurement IDs. Keep only A to resume one program. B adds its own changes and C is for reading. If changes conflict, pass B as a reference and reconcile them explicitly in the sandbox. Archiving alone opens no PR.
 
-You can [open a predictor PR](docs/first-pr.md) with a Quick result. The trusted evaluator compares the proposed merge against current `dev` on all 1,000 public cases. Both versions must be fully valid. A higher unrounded mean TM-score passes the score check, an exact tie needs [owner confirmation](docs/branch-policy.md#confirm-a-tie) and a loss blocks merging. A new base or head requires a fresh comparison and, for another tie, a new confirmation.
+Use `bin/hack-af submit` to [preview an experiment PR](docs/rounds.md). Each package gets a separate directory. The Full check measures both predictors on the same 1,000 public cases against the frozen round baseline. Fully valid experiments can be archived even if they lose. Only a separate promotion PR that matches the selected experiment and improves on current `dev` updates the official predictor.
 
 **Alternative · Guided task or browser review**
 
