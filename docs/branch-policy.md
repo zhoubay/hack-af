@@ -100,6 +100,15 @@ Git trees against live `dev` and lists protected paths for mixed changes.
 The probe has read permissions only. The existing integrity workflow
 remains the sole writer of `Trusted promotion workflow`.
 
+To find the probe for a PR, open its automatic comparison and copy the
+number after `/actions/runs/` in the URL. In the
+[probe runs](https://github.com/zhoubay/hack-af/actions/workflows/promotion-integrity-probe.yml),
+look for `Integrity for compare run <number>`. The probe runs on `dev`,
+so filtering runs by the PR head SHA alone can miss it.
+Manual probes can have the same title. To verify automatic execution,
+check that the event is `workflow_run` and the first attempt succeeded
+without a manual retry.
+
 The notification and the Actions API may omit PR numbers for a fork.
 An empty list still requires a unique live match. Each nonempty list must
 identify that same PR unambiguously. The comparison must have been created
@@ -127,9 +136,14 @@ Other records, including `records/credits/`, do not trigger this rule.
 The comparison workflow still determines which evaluations run.
 
 1. Once the probe is on the default branch, use the project App to open a
-   maintenance PR against `dev`, then push a second commit. For each head,
-   match the automatic comparison run ID, PR number, head, live base and test
-   merge in the probe summary. Do not edit the PR or rerun the comparison.
+   maintenance PR against `dev`. Let the checks finish. Save both run links
+   and match the comparison ID, PR number, head, live base and test merge
+   in the probe summary. A new push can replace the test merge and cancel
+   a comparison still in progress.
+
+   Use the App to push a second commit to the same branch and repeat these
+   checks for the new head. During the test, leave the PR title and body
+   unchanged and do not rerun either comparison.
 2. To retry only the probe, use **Actions → hack-af · Probe promotion workflow
    integrity → Run workflow** on `dev`. Enter the numeric run ID from the
    automatic comparison URL for the current head. Manual comparisons cannot
