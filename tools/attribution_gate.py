@@ -243,13 +243,15 @@ def _live(client, n, base, pr=None):
         if pr is None or delay:
             pr = client.api(f"{API}/pulls/{n}")
         require(pr["number"] == n and pr["state"] == "open" and pr["base"]["repo"]["full_name"] == PROJECT
-                and pr["base"]["ref"] == "dev" and pr["base"]["sha"] == base and _oid(pr["head"]["sha"]),
+                and pr["base"]["ref"] == "dev" and _oid(pr["base"]["sha"]) and _oid(pr["head"]["sha"]),
                 "PR changed")
         if pr["mergeable"] is not None:
             break
     require(pr["mergeable"] is True and _oid(pr["merge_commit_sha"])
             and improve_publish._tip(client, PROJECT, "dev") == base, "Refresh the proposed merge")
-    return pr
+    # A PR's REST base SHA can lag behind the actual test merge after a dev push.
+    # Bind to the verified dev tip. _inspect also requires parents [base, head].
+    return dict(pr, base=dict(pr["base"], sha=base))
 
 
 def _unique_head(client, n, head):
@@ -265,14 +267,21 @@ def _unique_head(client, n, head):
     raise ValueError("Too many open PRs to verify the head")
 
 
+class _StaleMerge(ValueError):
+    """GitHub has not yet published a matching test merge for the current dev."""
+
+
 def _inspect(work, pr, records):
     """Import only the upstream test merge into a disposable bare repo with no working tree."""
     base, head, merge = pr["base"]["sha"], pr["head"]["sha"], pr["merge_commit_sha"]
     _git(work, "init", "--bare", "--quiet", "--template=")
     experiment_archive._remote(work, None, "fetch", "--depth=2", f"refs/pull/{pr['number']}/merge")
-    require(_git(work, "rev-parse", "FETCH_HEAD").decode().strip() == merge
-            and _git(work, "rev-list", "--parents", "-1", merge).decode().split() == [merge, base, head],
-            "Verify exact merge parents")
+    if _git(work, "rev-parse", "FETCH_HEAD").decode().strip() != merge:
+        raise _StaleMerge("Test merge ref changed")
+    parents = _git(work, "rev-list", "--parents", "-1", merge).decode().split()
+    require(len(parents) == 3 and parents[0] == merge and parents[2] == head, "Verify exact merge parents")
+    if parents[1] != base:
+        raise _StaleMerge("Verify exact merge parents")
     pr["attribution_tree"] = _git(work, "rev-parse", merge + "^{tree}").decode().strip()
     trees = [_git(work, "rev-parse", oid + ":submission") for oid in (base, merge)]
     if trees[0] == trees[1]:
@@ -281,6 +290,28 @@ def _inspect(work, pr, records):
     pr["attribution_signals"] = attribution_signals.collect(
         work, base, merge, records, cited=_declarations(pr.get("body"))[1])
     return attribution_review.matches(work, base, merge, records)
+
+
+def _same_proposal(pr, other):
+    return (other["head"]["sha"] == pr["head"]["sha"] and other["body"] == pr["body"]
+            and other["user"]["id"] == pr["user"]["id"])
+
+
+def _inspect_current(client, pr, records, *, refresh):
+    # On push, GitHub can still advertise a merge built on the previous dev.
+    # Wait only before decisions, comments or paid calls. Never reuse a stale tree.
+    for delay in ((0, 5, 15, 30, 60, 90) if refresh else (0,)):
+        if delay:
+            time.sleep(delay)
+            latest = _live(client, pr["number"], pr["base"]["sha"])
+            require(_same_proposal(pr, latest), "PR changed")
+            pr = latest
+        try:
+            with TemporaryDirectory() as directory:
+                return pr, _inspect(Path(directory), pr, records)
+        except _StaleMerge:
+            continue
+    raise _StaleMerge("Refresh the proposed merge")
 
 
 def _comment(client, n, comments, body):
@@ -351,8 +382,7 @@ def run(client, env, event):
         pr = _live(client, n, base, pr)
         require(pr["head"]["sha"] == head, "PR changed")
         rows = [dict(r, snapshot=None) for r in quick_experiments.reviewed(check=True)]
-        with TemporaryDirectory() as directory:
-            hits = _inspect(Path(directory), pr, rows)
+        pr, hits = _inspect_current(client, pr, rows, refresh=env["GITHUB_EVENT_NAME"] == "push")
         ready, failed = True, False
         path = f"{API}/issues/{n}/comments"
         comments = list(cloud_quota.comments(client, path))
@@ -367,8 +397,10 @@ def run(client, env, event):
             _comment(client, n, comments, None)
         _unique_head(client, n, head)
         fresh = _live(client, n, base)
-        require(fresh["head"]["sha"] == head and fresh["merge_commit_sha"] == pr["merge_commit_sha"]
-                and fresh["user"]["id"] == pr["user"]["id"] and fresh["body"] == pr["body"], "PR changed")
+        require(_same_proposal(pr, fresh) and fresh["merge_commit_sha"] == pr["merge_commit_sha"], "PR changed")
+    except _StaleMerge:
+        status("failure", "Test merge is out of date. Refresh the PR and retry attribution.")
+        raise
     except Exception:
         status("failure", "Could not verify sources or the current PR. Refresh and retry.")
         raise
