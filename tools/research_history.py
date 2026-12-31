@@ -16,7 +16,9 @@ sys.path.insert(0, str(ROOT))
 from tools import attempts, credits, dev_branch, evidence, history, lineage, milestone, tiers
 
 
-# Public-safe text and patch excerpts require explicit review before release.
+# Historical notes remain immutable in the experiment namespace. Place every
+# additional reviewed study in records/studies/ and pin its exact bytes here.
+LEGACY = frozenset({"pr-2.json", "pr-8.json"})
 REVIEWED = {
     "pr-2.json": "cbed609bc3a38fe56f186efb5b85a0f0e6fd02b1d6d79c198531aa02e48499d1",
     "pr-8.json": "d9c24505a33d0e99a244df77b3b6b2b09487e463871108e3fefd6133887f36d6",
@@ -42,12 +44,17 @@ def _project(catalog, seen, commit):
     } for rid, rule in catalog.items()}
 
 
+def _study_path(name):
+    _require(re.fullmatch(r"pr-[1-9][0-9]*\.json", name), "Invalid reviewed study name")
+    return ROOT / "records" / ("experiments" if name in LEGACY else "studies") / name
+
+
 def _study(path, commits):
     """Only explicitly curated material from the trusted generator is eligible."""
     _require(path.resolve(strict=True) == path and path.is_file() and path.stat().st_size < 65536,
              "Expected a bounded, regular experiment record")
     raw = path.read_bytes()
-    _require(hashlib.sha256(raw).hexdigest() == REVIEWED[path.name], "Unreviewed experiment record")
+    _require(hashlib.sha256(raw).hexdigest() == REVIEWED.get(path.name), "Unreviewed experiment record")
     study = json.loads(raw)
     _require(set(study) == {"pr", "rules", "hypothesis", "predictor_patch", "interpretation", "runs"}
              and type(study["pr"]) is int and study["pr"] > 0 and path.name == f'pr-{study["pr"]}.json'
@@ -142,7 +149,7 @@ def _notes(line):
     # These reviewed records are part of the trusted generator, like
     # the instruction template. Never load files from an arbitrary --repo.
     for name in REVIEWED:
-        study = _study(ROOT / "records" / "experiments" / name, commits)
+        study = _study(_study_path(name), commits)
         if study:
             studies.append(study)
     reviewed = attempts.reviewed()

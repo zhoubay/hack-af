@@ -99,9 +99,15 @@ the report. Publication still requires authorization.
 ## Review a PR without a separate report
 
 From a trusted checkout with read access to the upstream GitHub repository,
-replace NUMBER with the PR number. Neither command writes to GitHub.
+replace NUMBER with the PR number. For an automatic round submission fetch
+the current PR head first, including the original archive in its history.
+The verifier rebuilds the candidate and patch from the archive in a disposable
+Git repository. It checks the complete experiment tree after a dev sync and
+pins both the original archive and current head. No command writes to GitHub.
 
 ```sh
+git fetch origin dev
+git fetch origin refs/pull/NUMBER/head
 bin/hack-af attempts stage-pr --pr NUMBER
 bin/hack-af attempts stage-pr --pr NUMBER --accept-sha256 SHA256
 ```
@@ -145,6 +151,7 @@ T003 先写下独立解读，再查历史。
 核对授权范围和公开内容后再用摘要确认。用户未授权时保留本地草稿。
 通过独立评测后，PR 即可携带研究来源，无需额外发 Issue 评论。
 
+自动投稿先按上例获取完整 PR 历史，核对原归档、当前提交和重建的候选与补丁。
 维护者可通过 `attempts stage-pr` 预览和存档 PR 引用。只有维护者审核、
 固定摘要并合入 dev 的来源进入正式目录。报告角色需按[审核说明](credit-review.md)
 单独认定。一个后续研究引用同一作者多份材料，按人计一次。自引、未核实用途的

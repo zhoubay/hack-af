@@ -138,7 +138,12 @@ Never build an image from an unreviewed contribution or run its tests on the hos
 
 Use a trusted checkout of the evaluator. Compare Git commits with
 `make compare BASE=<base> CANDIDATE=<tip> OUT=build/run-02`. Supply the proposed
-merge commit as the tip to reproduce the integrated change. Each comparison
+merge commit as the tip to reproduce the integrated change. For an experiment,
+use its first parent as the base of a test merge. Both `make review` and
+`make compare` select the nested program and frozen baseline automatically.
+Check the experiment ID before reading the score. Compare one new archive at a time.
+See [migration of old PRs](docs/rounds.md#migrate-a-direct-predictor-pr).
+Each comparison
 records both content digests and commit IDs. Changes to the catalog, tests or
 project documentation can keep the same submission hash. Changing
 `submission/RULES.md` changes the hash even if predictions remain identical.

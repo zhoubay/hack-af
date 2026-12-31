@@ -51,6 +51,12 @@ Use a new output directory each time. The first command prepares the local
 task without starting Harbor. A bare number selects the current open head.
 The pinned form stops when the head changes. The second command only reads
 local Git objects. Use `--base upstream/dev` for that command in a fork.
+
+For a round PR, the live brief flags a complete archive as `experiment_snapshot`.
+Shared paths refer to snapshot contents, so identical paths alone do not
+establish a conflict. Selection and combination review read the validated
+nested program. Use a single experiment head or its individual merge, never
+a range containing several archives.
 An already fetched historical pair remains reviewable after the PRs close.
 Windows users with local objects can run `.\bin\hack-af.cmd combination-review`
 in PowerShell. Task preparation and trials require Linux amd64.
@@ -273,6 +279,8 @@ Full 评测摘要也会检索已审核的快评记录。相同分数、同一函
 [上方示例](#inspect-without-applying)用 `--reference-pr 编号@完整提交号` 固定两份开放 PR，
 只读查看，不把任一份覆盖到工作区。与归档参数合计最多八个不同来源。只给编号会选择当时的最新版本。
 在当前 Agent 会话中，规划和启动都要传相同的固定版本。不能把普通 PR 号填进归档的父记录。
+轮次投稿在实时简报里标为 `experiment_snapshot`。列出的路径属于完整快照，同名不代表冲突。
+固定引用和组合审查读取归档里的程序。请分别提供单份实验的头提交或单次合入提交。
 
 执行 `combination-review` 后，先看双方改了什么、文本是否冲突，再找能区分行为的输入。
 #8 和 #28 的 Python 文本可以合并，说明文件却有冲突。跟踪 `rank()` 中的 `radius2` 就会发现，

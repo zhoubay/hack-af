@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
-from tools import experiment_archive as archive, experiment_inputs, paired, tiers
+from tools import experiment_archive as archive, experiment_inputs, paired, rounds, tiers
 from tools.attempts import require
 from tools.improve_contract import _oid
 from tools.improve_review import _git
@@ -120,15 +120,23 @@ def _read_report(repo, path, commits, sources):
     require(data["mode"] == "development", "Use a scored public comparison.json")
     base = data["sources"]["base"]["commit"]
     candidate = data["sources"]["candidate"]["commit"]
-    require(base == commits["dev"] and _oid(candidate), "Comparison uses a different baseline or invalid SHA")
+    require(_oid(candidate) and _oid(base), "Comparison uses a different baseline or invalid SHA")
     parents = _git(repo, "rev-list", "--parents", "-1", candidate).decode().split()[1:]
     require(parents == data["candidate_parents"], "Measured commit parents do not match Git history")
+    measurement_base = base
+    if data.get("round", {}).get("kind") == "experiment":
+        require(parents and rounds.review(repo, parents[0], candidate) == data["round"]
+                and base == data["round"]["frozen"]["base"], "Unverified round comparison")
+        measurement_base = parents[0]
+        archive._check_source(data["sources"]["base"], archive._files(repo, base))
+    require(measurement_base == commits["dev"], "Comparison uses a different baseline or invalid SHA")
     # A GitHub test merge can stand for a PR head only if it contains precisely the same predictor.
     labels = {oid: label for label, oid in commits.items() if label != "dev"}
     label = labels.get(candidate)
-    if label is None and len(parents) == 2 and parents[0] == base:
+    if label is None and len(parents) == 2 and parents[0] == measurement_base:
         label = labels.get(parents[1])
-        archive._check_source(data["sources"]["candidate"], archive._files(repo, candidate))
+        tree = rounds.reference(repo, measurement_base, candidate)
+        archive._check_source(data["sources"]["candidate"], archive._files(repo, tree))
     require(label, "Comparison must measure A, B or the supplied C")
     scores = data["scores"]
     n = scores["total_cases"]
@@ -198,11 +206,17 @@ def review(repo, base, left, right, *, left_base=None, right_base=None, combined
         origins[label], present = _origin(repo, dev, commits[label], explicit)
         if present:
             integrated.append(label)
-    sources = {}
-    for oid in sorted(set(commits.values()) | set(origins.values())):
+    require(_git(repo, "cat-file", "-t", dev).strip() == b"commit", "Expected a commit, not a tag")
+    sources = {dev: archive._files(repo, dev)}
+    selected = {}
+    for label, oid in inputs.items():
         require(_git(repo, "cat-file", "-t", oid).strip() == b"commit", "Expected a commit, not a tag")
-        sources[oid] = archive._files(repo, oid)
-    rows = _files(sources[dev], sources[left], sources[right], sources[origins["A"]], sources[origins["B"]])
+        ancestor = origins[label] if label in origins else _origin(repo, dev, oid, None)[0]
+        selected[label] = archive._files(repo, rounds.reference(repo, ancestor, oid))
+        require(not comparisons or oid != dev, "Choose a separate development baseline for comparison reports")
+        sources.setdefault(oid, selected[label])
+    rows = _files(sources[dev], selected["A"], selected["B"],
+                  archive._files(repo, origins["A"]), archive._files(repo, origins["B"]))
     conflicts = {order: [r["path"] for r in rows if r[order]["text"] == "conflict"]
                  for order in ("A_then_B", "B_then_A")}
     checklist = [

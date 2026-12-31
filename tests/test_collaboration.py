@@ -21,6 +21,22 @@ def pr(n, head, user):
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_round_snapshot_discovery_projects_only_predictor_paths(self):
+        prefix = "records/experiments/20261231-123456ab/"
+        rows = [dict(filename=prefix + p, status="added", patch="untrusted")
+                for p in ("experiment.json", "submission/predict.py", "submission/RULES.md", "tests/private.py")]
+        data = dict(pr(88, A, 1), changed_files=len(rows))
+        with patch.object(self, "api", side_effect=[data, rows, data]):
+            result = board._candidate(self, 88, BASE, None)
+        self.assertEqual(result["files"], ["submission/RULES.md", "submission/predict.py"])
+        self.assertEqual(result["selector"], "88@" + A)
+        self.assertIn("experiment_snapshot", result["flags"])
+        self.assertNotIn("untrusted", json.dumps(result))
+        for path in ("submission/predict.py", "records/experiments/20261231-123456ac/experiment.json"):
+            rows[-1]["filename"] = path
+            with patch.object(self, "api", side_effect=[data, rows]), self.assertRaises(ValueError):
+                board._candidate(self, 88, BASE, None)
+
     def api(self, path):
         if path.endswith("/heads/dev"):
             return {"object": {"sha": BASE}}

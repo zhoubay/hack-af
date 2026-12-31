@@ -139,6 +139,7 @@ class RelayTests(unittest.TestCase):
         self.assertIn("context", {r["kind"] for w in result["works"] for r in w["references"]})
 
     def test_round_archive_pins_both_the_measured_candidate_and_the_pr_head(self):
+        verify = self.enterContext(patch.object(pr_credit, "_verify_archive"))
         head = "d" * 40
         repo = "Carol/hack-af"
         self.pr["head"].update(sha=head, repo=dict(full_name=repo))
@@ -150,11 +151,17 @@ class RelayTests(unittest.TestCase):
                               f"Patch SHA-256 {self.bound['patch_sha256']}")
         api = self.api
         self.api = lambda path: commit if path == f"repos/{repo}/git/commits/{head}" else api(path)
+        first = self.stage()
+        self.pr["head"]["sha"] = "e"*40
+        with self.assertRaisesRegex(ValueError, "Source changed"):
+            self.stage(first["sha256"])
         preview = self.stage()
+        self.assertEqual(verify.call_args.args[1:5], (head, "e"*40, "20261231-abcdaaaa", "000001"))
         self.stage(preview["sha256"])
         row = json.loads((pr_credit.ARCHIVE / "71.json").read_text())
         self.assertEqual(row["candidate_commit"], self.bound["candidate_commit"])
         self.assertEqual(row["experiment_commit"], head)
+        self.assertEqual(row["reviewed_head"], "e"*40)
         for delta in (dict(sha="e"*40), dict(parents=[dict(sha="0"*40)]),
                       dict(message=commit["message"].replace("abcdaaaa", "abcdffff")),
                       dict(message=commit["message"].replace("c"*40, "d"*40))):

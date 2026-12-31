@@ -50,9 +50,12 @@ def _contributors(row, profiles):
 
 
 def _pulls(row):
-    numbers = dict.fromkeys(pr for pr in row["prs"] if type(pr) is int and pr > 0)
-    return ", ".join(f'<a href="https://github.com/{trial_links.PROJECT}/pull/{pr}">#{pr}</a>'
-                     for pr in numbers)
+    def links(values):
+        numbers = dict.fromkeys(pr for pr in values if type(pr) is int and pr > 0)
+        return ", ".join(f'<a href="https://github.com/{trial_links.PROJECT}/pull/{pr}">#{pr}</a>'
+                         for pr in numbers)
+    sources = links(row.get("experiment_prs", []))
+    return links(row["prs"]) + (" · experiment " + sources if sources else "")
 
 
 def _promotions(promotions, profiles, size):

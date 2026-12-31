@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 from typing import NamedTuple
 
@@ -18,7 +18,7 @@ RULES = ("rules/catalog.json", "rules/provenance.md", "rules/README.md")
 EVALUATOR = (
     "benchmark", "benchmark.sha256", "Makefile", ".github/workflows/compare.yml",
     "tools/compare.py", "tools/paired.py", "tools/tiers.py", "tools/revisions.py",
-    "tools/rounds.py", "tools/round_scores.py", "tools/evidence.py",
+    "tools/rounds.py", "tools/round_scores.py", "tools/round_runtime.py", "tools/evidence.py",
 )
 _git = revisions._git
 
@@ -130,12 +130,20 @@ def package(repo, oid, identifier, number):
             and len({k.lower() for k in files}) == len(files)
             and sum(b.size for b in files.values()) <= 2 << 20,
             "Unexpected experiment file, name collision or oversized package")
-    require(all(k in files and files[k].size for k in ("submission/predict.py", "submission/RULES.md")),
-            "Include the complete submission and RULES.md")
-    require(all(v.size for k, v in files.items() if TEST.fullmatch(k)),
-            "Omit unused predictor tests instead of including empty files")
+    # Match the packer's directory-inclusive entry limit, before creating a preview ref.
+    paths = {p for p in files if p.startswith("submission/")}
+    entries_in_program = paths | {str(d) for p in paths for d in PurePosixPath(p).parents
+                                  if len(d.parts) > 1}
+    require(len(entries_in_program) <= 256, "Too many files or directories in submission")
+    require(len({p.lower() for p in entries_in_program}) == len(entries_in_program),
+            "Name collision in submission")
+    require("rules/catalog.json" not in files or files["rules/catalog.json"].size <= 256 << 10,
+            "Catalog exceeds 256 KiB")
     require(sum(v.size for k, v in files.items() if k.startswith("submission/")) <= 1 << 20,
             "Submission exceeds 1 MiB")
+    for name in ("submission/predict.py", "submission/RULES.md", *(p for p in files if TEST.fullmatch(p))):
+        require(name in files and _git(repo, "cat-file", "blob", files[name].oid).strip(),
+                f"Missing or empty {name}")
     return files
 
 
@@ -154,11 +162,37 @@ def selection(repo, base, identifier):
     return marker, encode(dict(experiment=identifier, tree=trees(repo, base, path)[path])), program
 
 
+def changed(repo, base, candidate, *paths):
+    changes = _git(repo, "diff-tree", "--no-commit-id", "--name-only", "--no-renames",
+                   "-r", "-z", base, candidate, "--", *paths)
+    return {p.decode() for p in changes.split(b"\0")[:-1]}
+
+
+def reference(repo, ancestor, head):
+    """Resolve an exact Git tree for a predictor reference, including integrated archives."""
+    if ancestor == head:
+        parents = revisions.parents(repo, head)
+        if not parents:
+            return head
+        ancestor = parents[0]
+    if not changed(repo, ancestor, head, EXPERIMENTS):
+        return head
+    plan = review(repo, ancestor, head)
+    require(plan and plan["kind"] == "experiment", "Expected one experiment reference")
+    return head + ":" + experiment_path(plan["experiment"])
+
+
 def review(repo: Path, base: str, candidate: str, *, require_promotion=False):
     """Classify the net merge diff. Never derive permissions from labels or PR text."""
-    changes = _git(repo, "diff-tree", "--no-commit-id", "--name-only", "--no-renames",
-                   "-r", "-z", base, candidate, "--")
-    paths = {p.decode() for p in changes.split(b"\0")[:-1]}
+    paths = changed(repo, base, candidate)
+    for path in paths:
+        if path == "records/studies" or path.startswith("records/studies/"):
+            require(re.fullmatch(r"records/studies/pr-[1-9][0-9]*\.json", path)
+                    and not trees(repo, base, path) and not trees(repo, base, path.replace("/studies/", "/experiments/")),
+                    "Only new study notes are allowed. Existing studies are immutable.")
+            files = entries(repo, candidate, path)
+            require(path in files and files[path].mode == "100644" and files[path].size < 65536,
+                    "Expected a bounded regular study record")
     experiments = {p for p in paths if p == EXPERIMENTS or p.startswith(EXPERIMENTS + "/")}
     rounds = {p for p in paths if p == ROUNDS or p.startswith(ROUNDS + "/")}
     predictor = any(p == "submission" or p.startswith("submission/") for p in paths)
@@ -178,7 +212,12 @@ def review(repo: Path, base: str, candidate: str, *, require_promotion=False):
         actual = _json(repo, entries(repo, candidate, path).get(path))
         require(encode(actual) == expected, "Open a round on the exact current dev and scoring kit")
         return None
-    if predictor and (rounds or require_promotion or latest(repo, base) != "000000"):
+    # Exact PR reviews use the policy installed on the target commit, including
+    # the gap before round one. Historical pre-round checkouts remain reviewable.
+    if predictor and (rounds or require_promotion or latest(repo, base) != "000000"
+                      or trees(repo, base, "tools/rounds.py")):
+        require(rounds, "Direct predictor PRs must migrate after a round opens. "
+                "Use bin/hack-af submit --from-pr NUMBER --from-commit FULL_SHA on the new dev.")
         number, frozen = current(repo, base)
         marker = f"{ROUNDS}/{number}/promotion.json"
         require(rounds == {marker} and all(p.startswith("submission/") for p in paths - rounds),

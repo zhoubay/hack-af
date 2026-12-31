@@ -4,18 +4,23 @@ from pathlib import Path
 import re
 import sys
 
-from tools import improve_publish, revisions, trial_links
+from tools import improve_publish, lineage, revisions, trial_links
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PROFILES = ROOT / "records/leaderboard-profiles.json"
 
 
-def _sources(oid):
+def _sources(oid, archives=None):
     """For merges, credit the introduced work without adding the person who clicked Merge."""
     if not re.fullmatch("[0-9a-f]{40}", oid):
         raise ValueError("Expected a full commit ID")
     parents = revisions.parents(ROOT, oid)
+    if source := lineage.promotion_archive(ROOT, oid, parents):
+        if archives is not None:
+            archives[oid] = source
+        oid = source
+        parents = revisions.parents(ROOT, oid)
     if len(parents) < 2:
         return [oid]
     return revisions._git(ROOT, "rev-list", "--no-merges", "--reverse",
@@ -49,6 +54,22 @@ def _accounts(client, commits):
     return accounts
 
 
+def _archive_author(client, source):
+    """Automatic archive commits have a synthetic Git author. Check the integrated PR itself."""
+    try:
+        pulls = client.api(f"repos/{trial_links.PROJECT}/commits/{source}/pulls?per_page=100")
+    except improve_publish.PublishError:
+        print("Warning: archive PR author unavailable. Keeping Git profiles.", file=sys.stderr)
+        return []
+    matches = [p for p in pulls if p.get("merged_at") and p.get("merge_commit_sha") == source
+               and p["base"]["ref"] == "dev" and p["base"]["repo"]["full_name"].lower() == trial_links.PROJECT]
+    if len(matches) == 1:
+        user = matches[0].get("user") or {}
+        if user.get("type") == "User" and re.fullmatch(improve_publish._LOGIN, user.get("login") or ""):
+            return [{"login": user["login"]}]
+    return []
+
+
 def load(board, *, github=False):
     """A reviewed override applies to one revision only. Offline builds never need a token."""
     profiles = json.loads(PROFILES.read_text(encoding="utf-8"))
@@ -56,7 +77,8 @@ def load(board, *, github=False):
         return profiles
     measured = {row["commit"] for tier in board["tiers"] for panel in tier["panels"]
                 for row in panel["rows"]}
-    sources = {oid: _sources(oid) for oid in sorted(measured - profiles.keys())}
+    archives = {}
+    sources = {oid: _sources(oid, archives) for oid in sorted(measured - profiles.keys())}
     if not sources:
         return profiles
     commits = sorted({commit for group in sources.values() for commit in group})
@@ -68,4 +90,6 @@ def load(board, *, github=False):
     authors = _accounts(client, commits)
     for oid, group in sources.items():
         profiles[oid] = [user for commit in group for user in authors.get(commit, [])]
+        if oid in archives:
+            profiles[oid].extend(_archive_author(client, archives[oid]))
     return profiles

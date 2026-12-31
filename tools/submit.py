@@ -149,7 +149,30 @@ def from_review(repo, review, identifier, number, frozen):
     return head
 
 
-def submit(repo, base, *, method=None, sources=None, update=None, include_tests=True):
+def _migrate(repo, base, number, commit, separate):
+    """Copy Git blobs only. Never check out an old predictor PR or import its history."""
+    require(isinstance(number, str) and re.fullmatch(r"[1-9][0-9]{0,9}", number)
+            and isinstance(commit, str) and re.fullmatch("[a-f0-9]{40}", commit)
+            and revisions.commit(repo, commit) == commit,
+            "Provide --from-pr NUMBER and --from-commit FULL_SHA together")
+    ancestor, = _git(repo, "merge-base", "--all", base, commit).decode().split()
+    changes = rounds.changed(repo, ancestor, commit)
+    require(any(p.startswith("submission/") for p in changes), "No direct predictor change to migrate")
+    files = {name: blob for name, blob in rounds.official(repo, commit).items()
+             if not rounds.TEST.fullmatch(name) or name in changes}
+    extras = {p for p in changes if not rounds.package_path(p) or (rounds.TEST.fullmatch(p) and p not in files)}
+    require(extras == set(separate or ()), "Review these paths separately and acknowledge each with "
+            "--separate PATH: " + ", ".join(sorted(extras)))
+    require(sum(b.size for b in files.values()) <= 2 << 20, "Experiment exceeds 2 MiB")
+    for item in files.values():
+        check_content(_git(repo, "cat-file", "blob", item.oid))
+    origin = [f"https://github.com/{trial_links.PROJECT}/pull/{number}", f"Source commit {commit}",
+              f"Original merge base {ancestor}", *(f"Separate review: {p}" for p in sorted(extras))]
+    return files, origin
+
+
+def submit(repo, base, *, method=None, sources=None, update=None, include_tests=True,
+           from_pr=None, from_commit=None, separate=None):
     number, frozen = rounds.current(repo, base)
     identifier = update or new_identifier()
     prefix = rounds.experiment_path(identifier) + "/"
@@ -160,7 +183,13 @@ def submit(repo, base, *, method=None, sources=None, update=None, include_tests=
         previous = revisions.commit(repo, "refs/heads/" + branch)
         old_note = rounds._json(repo, rounds.entries(repo, previous, prefix).get(prefix + "experiment.json"))
         require(old_note.get("round") == number, "Submit a new experiment for a new round")
-    files = _snapshot(repo, base, include_tests=include_tests)
+    if from_pr is not None or from_commit is not None:
+        require(include_tests, "Migrate predictor regressions with the original program")
+        files, origin = _migrate(repo, base, from_pr, from_commit, separate)
+        sources = [*origin, *(sources or [])]
+    else:
+        require(not separate, "Use --separate only with --from-pr and --from-commit")
+        files = _snapshot(repo, base, include_tests=include_tests)
     note = dict(round=number, method=method or old_note.get("method") or "See submission/RULES.md.",
                 sources=sources or old_note.get("sources") or [f"Official baseline {frozen['base']}"])
     return _branch(repo, base, branch, f"Archive experiment {identifier} for round {number}",
@@ -179,6 +208,16 @@ def promote(repo, base, identifier):
     remove = rounds.entries(repo, base, "submission").keys() - program.keys()
     return _branch(repo, base, f"round/promote-{identifier}-{base[:8]}", f"Promote {identifier}",
                    {**program, marker: _blob(repo, note)}, remove)
+
+
+def history_only(repo, base, commit, identifier, *, published=None):
+    """Find omitted files still reachable through local previews that a push would publish."""
+    prefix = rounds.experiment_path(identifier) + "/"
+    current = rounds.entries(repo, commit, prefix)
+    excluded = ["^" + base] + (["^" + published] if published else [])
+    prior = _git(repo, "rev-list", commit, *excluded).decode().split()
+    return sorted({p.removeprefix(prefix) for oid in prior if oid != commit
+                   for p in rounds.entries(repo, oid, prefix) if p not in current})
 
 
 def publish(repo, base, commit, *, fork=None, client=None):
@@ -230,6 +269,9 @@ def publish(repo, base, commit, *, fork=None, client=None):
         verify(previous[0], remote)
     require(remote in history or (remote is None and not previous), "Branch changed. Inspect the remote first.")
     if remote != commit:
+        omitted = history_only(repo, base, commit, identifier, published=remote)
+        require(not omitted, "Earlier unpublished previews would expose omitted files. Prepare a fresh "
+                "experiment without --update: " + ", ".join(omitted))
         client.push(repo, target, branch, commit)
     require(improve_publish._tip(client, target, branch) == commit, "Remote head changed")
     require(improve_publish._tip(client, project, "dev") == base, "Dev moved. Refresh the proposal.")
@@ -254,6 +296,10 @@ def main():
     send.add_argument("--source", action="append", help="Credit an input or reference. Repeat for more.")
     send.add_argument("--update", metavar="ID", help="Revise your local proposal, preserving its original ID")
     send.add_argument("--no-tests", action="store_true", help="Keep new or modified predictor tests local")
+    send.add_argument("--from-pr", metavar="NUMBER", help="Credit the original direct predictor PR")
+    send.add_argument("--from-commit", metavar="SHA", help="Migrate a fetched, reviewed PR head by full SHA")
+    send.add_argument("--separate", action="append", metavar="PATH",
+                      help="Acknowledge a migration file left for separate review. Repeat per path.")
     send.add_argument("--confirm", metavar="SHA", help="Push the reviewed preview and open or update its dev PR")
     send.add_argument("--fork", metavar="OWNER", help="Existing direct fork to use with --confirm")
     maintain = commands.add_parser("round", help="Prepare a maintainer PR")
@@ -268,13 +314,15 @@ def main():
         base = revisions.commit(ROOT, dev_branch.ref(args.base, for_pr=True))
         if args.command == "submit":
             if args.confirm:
-                require(not (args.method or args.source or args.update or args.no_tests),
+                require(not (args.method or args.source or args.update or args.no_tests or
+                             args.from_pr is not None or args.from_commit is not None or args.separate),
                         "Confirm the preview separately")
                 print(publish(ROOT, base, args.confirm, fork=args.fork))
                 return
             require(not args.fork, "Select a fork only when publishing")
             branch, commit = submit(ROOT, base, method=args.method, sources=args.source, update=args.update,
-                                    include_tests=not args.no_tests)
+                                    include_tests=not args.no_tests, from_pr=args.from_pr,
+                                    from_commit=args.from_commit, separate=args.separate)
         elif args.action == "open":
             branch, commit = open_round(ROOT, base)
         else:
@@ -285,6 +333,10 @@ def main():
         if len(revisions.parents(ROOT, commit)) > 1:
             print(f"Includes earlier previews. Review history: git log --stat {base}..{commit}")
         if args.command == "submit":
+            if args.update and (omitted := history_only(ROOT, base, commit, args.update)):
+                print("WARNING: A push includes earlier versions of these omitted files:")
+                print("\n".join(omitted))
+                print("For private files, start a new preview without --update. Do not push this branch.")
             print(f"Publish after review: bin/hack-af submit --base {args.base} --confirm {commit}")
         else:
             if args.action == "promote":

@@ -5,7 +5,8 @@ from pathlib import Path
 import re
 import unicodedata
 
-from tools import revisions
+from tools import revisions, rounds
+from tools.attempts import require
 
 
 def first_parent(repo: Path, start: str | None, tip: str) -> list[str]:
@@ -35,10 +36,33 @@ _PR_LINE = re.compile(r"^PR:[ \t]*(.*)$", re.I | re.M)
 _COAUTHOR = re.compile(r"^Co-authored-by:[ \t]*([^<\r\n]+)", re.I | re.M)
 
 
-def metadata(repo: Path, oid: str) -> dict:
+def promotion_archive(repo, oid, parents):
+    """Trace only the introduction of an exact, unchanged experiment on the dev line."""
+    if not parents:
+        return None
+    base = parents[0]
+    markers = [p for p in rounds.changed(repo, base, oid, rounds.ROUNDS)
+               if re.fullmatch(r"records/rounds/[0-9]{6}/promotion\.json", p)]
+    if not markers:
+        return None
+    marker, = markers
+    require(not rounds.trees(repo, base, marker), "A promotion record is immutable")
+    note = rounds._json(repo, rounds.entries(repo, oid, marker).get(marker))
+    path = rounds.experiment_path(note["experiment"])
+    program = path + "/submission"
+    require(rounds.trees(repo, base, path) == rounds.trees(repo, oid, path) == {path: note["tree"]}
+            and rounds.trees(repo, base, program)[program] == rounds.trees(repo, oid, "submission")["submission"],
+            "Promotion credit does not match the archived program")
+    record = path + "/experiment.json"
+    require(rounds._json(repo, rounds.entries(repo, base, record).get(record))["round"] == marker.split("/")[2],
+            "Promotion credit belongs to another round")
+    # A single addition to the first-parent history, including squash merges.
+    source, = revisions._git(repo, "log", "--first-parent", "--format=%H", base, "--", path).decode().split()
+    return source
+
+
+def _metadata(repo, oid, parents):
     """Credit the integration commit and its newly reachable side commits once."""
-    oid = revisions.commit(repo, oid)
-    parents = revisions.parents(repo, oid)
     # Excluding the first parent also excludes everything merged on earlier PRs.
     # With --topo-order the integration commit is first, even under clock skew.
     revs = [oid, "^" + parents[0]] if parents else [oid]
@@ -66,3 +90,16 @@ def metadata(repo: Path, oid: str) -> dict:
     return {"commit": oid, "parents": parents, "date": fields[0],
             "subject": _plain(fields[2], 180), "contributors": list(names.values()),
             "prs": list(prs)}
+
+
+def metadata(repo: Path, oid: str) -> dict:
+    oid = revisions.commit(repo, oid)
+    parents = revisions.parents(repo, oid)
+    result = _metadata(repo, oid, parents)
+    if source := promotion_archive(repo, oid, parents):
+        archived = _metadata(repo, source, revisions.parents(repo, source))
+        # Only the integrating PR can supply the paired promotion receipt.
+        # Preserve the source separately for display, even on a squash merge.
+        result["experiment_prs"] = archived["prs"]
+        result["contributors"] = list(dict.fromkeys(result["contributors"] + archived["contributors"]))
+    return result

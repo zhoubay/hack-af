@@ -399,9 +399,17 @@ def ci(number, candidate):
     response = client.api(f"{repo}/actions/runs?head_sha={candidate}&event=pull_request&per_page=30")
     jobs = []
     for job in response["workflow_runs"]:
+        links = job.get("pull_requests")
+        source = pr["head"].get("repo") or {}
+        # Fork runs often have no associated PRs. Show a run only for this
+        # exact fork, branch and commit. These are advisory check links.
+        fork_match = (links == [] and type(source.get("id")) is int
+                      and source["id"] != pr["base"]["repo"].get("id")
+                      and (job.get("head_repository") or {}).get("id") == source["id"]
+                      and pr["head"].get("ref") and job.get("head_branch") == pr["head"]["ref"])
         if (job.get("head_sha") == candidate and job.get("path") == ".github/workflows/compare.yml"
                 and job.get("event") == "pull_request" and type(job.get("id")) is int
-                and any(p.get("number") == number for p in job.get("pull_requests", []))):
+                and (fork_match or any(p.get("number") == number for p in links or []))):
             jobs.append({"id": job["id"], "status": job["status"], "conclusion": job["conclusion"]})
     return {"pr_state": pr["state"], "merged": pr["merged"], "checks": jobs}
 

@@ -413,6 +413,19 @@ class RunTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "private run"):
             app.dispatch(cli("status", "f" * 12))
 
+    def test_online_ci_matches_fork_source_when_pr_associations_are_empty(self):
+        pr = dict(number=19, state="open", merged=False, base=dict(ref="dev", repo=dict(full_name=app.PROJECT, id=10)),
+                  head=dict(sha=CANDIDATE, ref="experiment/abc", repo=dict(id=20)))
+        run = dict(head_sha=CANDIDATE, event="pull_request", path=".github/workflows/compare.yml", id=31,
+                   status="completed", conclusion="success", pull_requests=[],
+                   head_branch="experiment/abc", head_repository=dict(id=20))
+        jobs = [run, dict(run, head_sha=BASE), dict(run, head_branch="another"),
+                dict(run, head_repository=dict(id=21)), dict(run, pull_requests=[dict(number=25)])]
+        with patch.object(app.improve_publish, "GitHub") as client:
+            client.return_value.api.side_effect = [pr, {"workflow_runs": jobs}]
+            self.assertEqual(app.ci(19, CANDIDATE)["checks"], [
+                dict(id=31, status="completed", conclusion="success")])
+
     def test_status_returns_unconfirmed_without_resubmitting_and_handles_changed_pr(self):
         self.start(auto=True)
         trial = self.directory / "trial"

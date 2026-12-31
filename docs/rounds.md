@@ -59,7 +59,7 @@ For example, `experiment/20261231-a8f3c291` contains one directory under
 - `tests/` is optional. The preview collects new or edited standalone
   `tests/test_predictor_*.py` files. Unchanged shared tests and engineering
   tests stay out. Two experiments can use the same test filename.
-  Add `--no-tests` to a preview or update to keep your tests local.
+  Use `--no-tests` from the first preview to keep your tests local.
 
 After authorization, push the printed branch and open a PR to `zhoubay/hack-af:dev`
 using the [template](../.github/pull_request_template.md). On a trusted publishing
@@ -68,9 +68,41 @@ host with the project's existing GitHub client configured, the printed
 update the experiment PR. No PR number or score is supplied. To revise a local
 proposal, run `bin/hack-af submit --update 20261231-a8f3c291` and review the
 new commit. This keeps the date of the first submission in local time. Each
-update takes a new snapshot. Earlier previews remain in the branch history,
-so omitting a file later does not remove it from earlier commits. After
-archival, start a new ID. Existing `experiments` tag commands remain separate.
+update takes a new snapshot. Earlier previews remain in the branch history.
+Review `git log --stat BASE..COMMIT`, including previous versions of files.
+The preview lists paths present only in earlier commits. Confirmation stops
+if a push would expose an omitted file from an unpublished preview. To keep
+those files private, create a new ID without `--update`. Never push the old
+branch manually. This cannot withdraw files already sent. After archival,
+start a new ID. Existing `experiments` tag commands remain separate.
+
+## Migrate a direct predictor PR
+
+Finish or explicitly migrate pending work before switching to round submissions.
+Coordinate with the original author, confirm the exact head and its license,
+and wait for the first round to open. The new PR checks reject direct changes to
+the official program even before that round opens. This reports a migration
+requirement, not a score. Use a trusted checkout with the new CLI.
+
+```sh
+git fetch origin dev
+git fetch origin refs/pull/53/head
+SOURCE=$(git rev-parse FETCH_HEAD)
+git diff --stat "origin/dev...$SOURCE"
+bin/hack-af submit --from-pr 53 --from-commit "$SOURCE" --source "Original author and terms"
+```
+
+Check the PR number against the fetched SHA yourself. The offline preview
+records that reference, its merge base and the exact source commit. It copies
+the complete submitted program, supported rule files and changed predictor
+tests from Git, ignoring the working tree. Review the printed diff and use the
+normal confirmation procedure for a **new** PR. Repeat separately for #65,
+even if both PRs use the same test name. For a version of #78 that also changes
+`tools/verify_ss_counts.py` and `tests/test_ss_counts.py`, retain those files
+in a separate maintenance review. Only after reviewing both, pass
+`--separate tools/verify_ss_counts.py --separate tests/test_ss_counts.py`.
+The acknowledged list must match all excluded paths. Nothing changes the
+original branches, PRs or their authors automatically.
 
 The [automatic publisher](improve.md#5-submit-only-after-review) uses the
 same archive layout for an eligible Full gain. It takes the program from
@@ -94,8 +126,16 @@ scores cannot qualify a version.
 
 If another PR lands, update the proposal branch as required by branch protection.
 An unchanged prediction tree and round can reuse the same PR's verified Full
-comparison. The read-only job checks the Actions run, PR, trusted workflow
-trees, artifact digest, source hashes, public cases and both means. It still
+comparison. The original report pins the repository, PR, event, run and
+attempt, base, head and test merge. GitHub may return an empty PR association
+for forks or newer branch tips. The verifier independently checks the old
+merge parents, dev history, workflow trees, experiment tree, artifact digest,
+source hashes, all cases and both means. Rebuilt Docker IDs may differ. Both
+images must use the pinned build inputs and match the measured platform,
+image configuration and runtime files, including Python, NumPy, native
+libraries, runner and scoring binaries. The report retains the actual measured
+IDs separately from the current build. Missing runtime evidence triggers a
+fresh evaluation. The summary indicates reuse or the reason for a fresh run. It still
 rechecks the merge, tests and live revisions. Changed program files, including
 `RULES.md`, get a new comparison. A missing, expired (30 days) or unverifiable
 artifact also causes a fresh measurement. A superseded round cannot be reused.
@@ -116,6 +156,9 @@ bin/hack-af round promote 20261231-a8f3c291
 
 Review the printed branch, link the original experiment PR and credit its
 authors. Include the applicable attribution declaration in the PR body.
+The history traces a verified promotion back to the original archive on the
+first-parent line. The leaderboard looks up the archive authors and the
+author of its merged PR. Check the displayed credits before release.
 The proposed `promotion.json` binds the chosen ID and the whole archive.
 Only that record and `submission/` may change. The new `submission/` must
 match the archived program exactly, including `submission/RULES.md`, data
@@ -153,8 +196,10 @@ PR 号、个人在 `improve --rounds` 中指定的本地试验次数分别计数
    首次投稿使用本地年月日和随机的八位十六进制编号，预览会包含工作区未提交的代码。
    原分支、暂存区和工作区不变。Windows 使用 `bin\hack-af.cmd`。
    作者可以不写测试。默认只收集新增或改过的 `tests/test_predictor_*.py`，
-   保存到这份实验的目录里。预览和更新时可加 `--no-tests` 把自测留在本地。
-   更新不会改写早期预览的提交历史。
+   保存到这份实验的目录里。想把自测留在本地，请从第一次预览就加 `--no-tests`。
+   更新会保留早期预览的提交历史。工具会列出只在历史中出现的路径。如果推送会暴露
+   未发布预览里已省略的文件，确认步骤会停止。请去掉 `--update` 另建干净的编号，
+   不要手动推送旧分支。这无法撤回已经公开的内容。
 3. **确认**　核对预览和作者信息后，推送打印的实验分支，向 `dev` 开 PR。
    也可在已配置发布权限的可信主机上使用打印的 `--confirm` 命令。使用 fork 时指定
    `--base upstream/dev`，发布时加 `--fork 自己的登录名`。合入前可用
@@ -166,7 +211,9 @@ PR 号、个人在 `improve --rounds` 中指定的本地试验次数分别计数
    至少运行一条且不能跳过或失败。复用分数时也要重跑。没交自测会显示未提供。
    双方预测全部有效时，持平和退步也可审核收录。另一份实验先合入后，按分支保护要求更新
    投稿分支即可。相同轮次和预测器可复用本 PR 的可信成绩。投稿代码或评测条件变化、
-   凭证过期或无法核验时，需重新评测。评测条件改变时先重新开轮。
+   凭证过期或无法核验时，需重新评测。系统会核对原始 PR 事件、运行与尝试编号、
+   试合并的双亲、工作流和实验目录。重新构建后还要核对镜像配置、平台、实际运行依赖
+   及评分程序摘要。检查摘要会说明复用来源或重新测量的原因。评测条件改变时先重新开轮。
 5. **晋级**　维护者按未舍入均分，手动选择已收录、合规且严格涨分的最高分方案。
    运行 `bin/hack-af round promote 20261231-a8f3c291`，核对后另开晋级 PR，
    注明原 PR、作者和来源。只允许更新官方 `submission/` 和本轮的 `promotion.json`。
@@ -177,3 +224,13 @@ PR 号、个人在 `improve --rounds` 中指定的本地试验次数分别计数
    值得长期保留的测试、需要补充的署名或规则索引，由维护者另开维护 PR，链接原实验并保留已有贡献。
    如有旧测试依赖已替换的内部函数，先单独审核和调整，保留对原有行为的验证，再晋级。
    正式发布仍走 `dev → main`。
+
+### 已有投稿如何迁移
+
+启用轮次前，先与原作者决定哪些旧 PR 要直接处理完，哪些要迁移，并确认版本、署名和许可。
+新流程会在静态检查时提示直接修改官方程序的投稿迁移，即使尚未开轮。此提示不代表评分失败。
+开轮后，按[迁移示例](#migrate-a-direct-predictor-pr)在可信工具目录获取并核对原 PR 的完整提交号，
+再用 `submit --from-pr 编号 --from-commit 完整提交号` 分别生成新预览。该命令只读取指定的
+Git 对象，会记录原 PR 链接、原提交与共同祖先。请人工确认编号与提交匹配。#53 和 #65
+同名的作者测试会分别保存。#78 的数据验证工具和工程测试需要单独保留并审核，逐个用
+`--separate 路径` 确认。审核归档文件清单后按常规步骤开新 PR。原有 PR 不会自动改写或关闭。

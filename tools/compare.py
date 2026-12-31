@@ -38,13 +38,17 @@ def prepare(repo, base, candidate, temp, head=None, measurement=False):
     if head is not None and (commits != {"base": base, "candidate": candidate}
                              or parents != [base, head]):
         raise ValueError("The proposed merge does not match this PR base and head")
-    plan = rounds.review(repo, base, candidate, require_promotion=measurement) if head else None
+    # Local review also accepts a single-parent preview or a symbolic ref. Never
+    # silently compare two copies of the official predictor for an archive diff.
+    plan = None
+    if head or rounds.changed(repo, commits["base"], commits["candidate"], rounds.EXPERIMENTS):
+        plan = rounds.review(repo, commits["base"], commits["candidate"], require_promotion=measurement)
     snapshots = commits.copy()
     if plan and plan["kind"] == "experiment":
         # Keep the real merge parents for the PR gate, independently of the
         # immutable public baseline and the nested program being measured.
         commits["base"] = snapshots["base"] = plan["frozen"]["base"]
-        snapshots["candidate"] = candidate + ":" + rounds.experiment_path(plan["experiment"])
+        snapshots["candidate"] = commits["candidate"] + ":" + rounds.experiment_path(plan["experiment"])
     sources = {}
     for side, oid in commits.items():
         folder = temp / side
@@ -160,6 +164,8 @@ def promotion_summary(data):
                          if count else "No author tests supplied (optional).")
         if "reused" in data:
             lines.append(f"Reused the verified Full result from Actions run {data['reused']}.")
+        elif "fresh_reason" in data:
+            lines.append("Fresh Full measurement. " + data["fresh_reason"])
         return "\n".join(lines) + "\n"
     title, note = {
         "improved": ("Improved", "Maintainer review is still required."),
@@ -208,6 +214,9 @@ def summary(data):
     decision = "promotion_passed" in data or "archive_passed" in data
     if decision:
         lines.extend([promotion_summary(data), "<details><summary>Comparison details</summary>", ""])
+    elif data.get("round", {}).get("kind") == "experiment":
+        lines.extend([f"Experiment `{data['round']['experiment']}` · round {data['round']['number']} "
+                      "against its frozen baseline.", ""])
     for label, record in data["sources"].items():
         lines.append(f'- {label.title()} commit `{record["commit"]}`')
         lines.append(f'  - Submission SHA-256 `{record["submission_sha256"]}`')
@@ -250,6 +259,8 @@ def run(args):
         temp = Path(tmp)
         data = prepare(args.repo, args.base, args.candidate, temp, args.require_head, measurement)
         experiment = data.get("round", {}).get("kind") == "experiment"
+        if experiment and getattr(args, "promotion", False):
+            raise ValueError("An experiment cannot be promoted directly. Compare the separate promotion PR.")
         if experiment and os.environ.get("MODE") == "maintenance" and os.getenv("GITHUB_ACTIONS") == "true":
             raise ValueError("Experiment PRs require the round-aware Full workflow")
         if measurement and "round" in data and os.environ.get("MODE", data["round"]["kind"]) != data["round"]["kind"]:
@@ -258,13 +269,16 @@ def run(args):
         args.out.mkdir(parents=True)
         if not args.check_only:
             runner = image_id(args.runner_image)
+            scorer = image_id(args.scorer_image)
             result = None
             if experiment and measurement:
-                from tools import round_scores
+                from tools import round_runtime, round_scores
                 data["author_test_files"] = experiment_tests(args.repo, data, temp / "candidate", runner)
+                data["origin"] = round_scores.origin(data, os.environ)
+                data["runtime"] = round_runtime.measure(runner, scorer)
                 result = round_scores.verified_result(data)
             if result is None:
-                result = grade(data, temp, args.out, args.limit, runner, image_id(args.scorer_image))
+                result = grade(data, temp, args.out, args.limit, runner, scorer)
             data["tier"] = tiers.name_for_count(args.limit)
             data["breakdown"] = tiers.breakdown(result["cases"])
             data["scores"] = result

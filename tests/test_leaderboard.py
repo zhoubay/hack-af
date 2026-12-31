@@ -154,7 +154,7 @@ class LeaderboardTests(unittest.TestCase):
                  score=rev["evaluations"][-1]["score"], base_score=base, delta=delta)
             for rev, base, delta in ((other, .3, .1), (row, .4, .2))
         ]
-        with patch.object(leaderboard_profiles, "_sources", side_effect=lambda oid: [oid]), \
+        with patch.object(leaderboard_profiles, "_sources", side_effect=lambda oid, archives: [oid]), \
                 patch.object(leaderboard_profiles.improve_publish, "GitHub") as github:
             api = github.return_value.api
             api.return_value = {"data": {"repository": {
@@ -178,6 +178,7 @@ class LeaderboardTests(unittest.TestCase):
         self.assertEqual(page.count('<td class="people">—</td>'), 1)
 
     def test_sources_exclude_merge_and_prior_history(self):
+        self.enterContext(patch.object(leaderboard_profiles.lineage, "promotion_archive", return_value=None))
         oid, parent, side = "1" * 40, "2" * 40, "3" * 40
         with patch.object(leaderboard_profiles, "revisions") as git:
             git.parents.return_value = [parent, side]
@@ -189,6 +190,19 @@ class LeaderboardTests(unittest.TestCase):
             self.assertEqual(leaderboard_profiles._sources(oid), [oid])
             with self.assertRaises(ValueError):
                 leaderboard_profiles._sources("--all")
+
+    def test_archive_author_requires_the_unique_merged_experiment_pr(self):
+        source = "a"*40
+        client = Mock()
+        pull = dict(merged_at="2026-12-31", merge_commit_sha=source,
+                    base=dict(ref="dev", repo=dict(full_name="zhoubay/hack-af")),
+                    user=dict(type="User", login="Original", email="private"))
+        client.api.return_value = [dict(pull, merged_at=None), pull]
+        self.assertEqual(leaderboard_profiles._archive_author(client, source), [{"login": "Original"}])
+        for bad in ([pull, pull], [dict(pull, merge_commit_sha="b"*40)], [dict(pull, user=None)],
+                    [dict(pull, base=dict(ref="main"))]):
+            client.api.return_value = bad
+            self.assertEqual(leaderboard_profiles._archive_author(client, source), [])
 
     def test_partial_github_failure_keeps_known_profiles(self):
         commits = [f"{i:040x}" for i in range(26)]

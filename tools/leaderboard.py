@@ -37,8 +37,11 @@ def build(history):
     # experiment is never a measurement here, even if the scores happen to match.
     promotions = [dict(row) for row in history.get("promotions", [])]
     credits = open_credit.attributions(history) if promotions else {}
+    archives = {v["commit"]: v["experiment_prs"] for v in versions if v.get("experiment_prs")}
     promoted = {}
     for row in promotions:
+        if row["commit"] in archives:
+            row["experiment_prs"] = archives[row["commit"]]
         if row["commit"] in credits:
             row["attribution"] = credits[row["commit"]]
             promoted[row["commit"], row["panel"]] = row["attribution"]
@@ -62,6 +65,8 @@ def build(history):
                 "submission_sha256": version["submission_sha256"],
                 "receipt_sha256": result["receipt_sha256"],
             }
+            if version["commit"] in archives:
+                entry["experiment_prs"] = archives[version["commit"]]
             if result["tier"] == "full" and (version["commit"], name) in promoted:
                 entry["attribution"] = promoted[version["commit"], name]
             panels[name]["rows"].append(entry)
@@ -106,7 +111,8 @@ def markdown(board, escape_cell):
                   "| PR | Revision | Base | Candidate | Paired gain | Run | Reviewed roles |",
                   "| --- | --- | ---: | ---: | ---: | --- | --- |"]
         for row in reversed(board["promotions"]):
-            lines.append(f"| #{row['prs'][0]} | {row['commit'][:12]} | {row['base_score']:.7f} | "
+            sources = "".join(f" · experiment #{pr}" for pr in row.get("experiment_prs", []))
+            lines.append(f"| #{row['prs'][0]}{sources} | {row['commit'][:12]} | {row['base_score']:.7f} | "
                          f"{row['score']:.7f} | {row['delta']:+.7f} | {row['run']} | {_people(row, escape_cell)} |")
         lines.append("")
     lines += [

@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 
-from tools import dev_branch, improve_contract, improve_publish, record_board, trial_links
+from tools import dev_branch, improve_contract, improve_publish, record_board, rounds, trial_links
 from tools.attempts import require
 
 NOTES = Path(__file__).resolve().parents[1] / "records/candidates.json"
@@ -35,13 +35,20 @@ def _candidate(client, n, tip, note):
     require(pr["number"] == n and pr["base"]["repo"]["full_name"].lower() == trial_links.PROJECT
             and improve_contract._oid(base) and improve_contract._oid(head), "Invalid PR metadata")
     count = pr["changed_files"]
-    require(type(count) is int and 0 < count <= 300, "Inspect large changes separately")
+    require(type(count) is int and 0 < count <= 324, "Inspect large changes separately")
     rows = []
     for page in range(1, (count + 99) // 100 + 1):
         rows.extend(client.api(f"{path}/files?per_page=100&page={page}"))
     require(len(rows) == count, "Incomplete PR file list")
-    paths = {s[k] for s in rows for k in ("filename", "previous_filename")
-             if k in s and s[k].startswith("submission/")}
+    names = {s[k] for s in rows for k in ("filename", "previous_filename") if k in s}
+    nested = {p.split("/")[2] for p in names if p.startswith(rounds.EXPERIMENTS + "/")}
+    prefix = ""
+    if nested:
+        identifier, = nested
+        prefix = rounds.experiment_path(identifier) + "/"
+        require(all(p.startswith(prefix) for p in names) and prefix + "experiment.json" in names
+                and all(row["status"] == "added" for row in rows), "Expected one new experiment")
+    paths = {p.removeprefix(prefix) for p in names if p.startswith(prefix + "submission/")}
     latest = client.api(path)
     require(latest["head"]["sha"] == head and latest["base"]["sha"] == base
             and latest["state"] == "open" and latest["base"]["ref"] == "dev", "PR moved")
@@ -51,6 +58,8 @@ def _candidate(client, n, tip, note):
     require(re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9-]{0,38}", author), "Invalid login")
     evidence = note if note and (note["base"], note["head"]) == (base, head) else None
     flags = []
+    if nested:
+        flags.append("experiment_snapshot")
     if base != tip:
         flags.append("check_base")
     if not evidence:
