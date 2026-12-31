@@ -69,7 +69,13 @@ update the experiment PR. No PR number or score is supplied. To revise a local
 proposal, run `bin/hack-af submit --update 20261231-a8f3c291` and review the
 new commit. This keeps the date of the first submission in local time. Each
 update takes a new snapshot. Earlier previews remain in the branch history.
-Review `git log --stat BASE..COMMIT`, including previous versions of files.
+If the PR branch merged `dev`, fetch both branches and inspect the sync.
+It must preserve the experiment directory exactly. Fast-forward the local
+`experiment/ID` branch to the reviewed remote tip before running `--update`
+from your research branch. Stop if the histories diverged.
+Review `git log -m -p BASE..COMMIT -- records/experiments/ID/` with the
+actual base, preview commit and ID. This includes merge diffs and earlier
+contents of files that are still present in the final snapshot.
 The preview lists paths present only in earlier commits. Confirmation stops
 if a push would expose an omitted file from an unpublished preview. To keep
 those files private, create a new ID without `--update`. Never push the old
@@ -197,13 +203,18 @@ PR 号、个人在 `improve --rounds` 中指定的本地试验次数分别计数
    原分支、暂存区和工作区不变。Windows 使用 `bin\hack-af.cmd`。
    作者可以不写测试。默认只收集新增或改过的 `tests/test_predictor_*.py`，
    保存到这份实验的目录里。想把自测留在本地，请从第一次预览就加 `--no-tests`。
-   更新会保留早期预览的提交历史。工具会列出只在历史中出现的路径。如果推送会暴露
+   更新会保留早期预览的提交历史。将基线、预览提交和实验编号代入
+   `git log -m -p BASE..COMMIT -- records/experiments/ID/`，检查合并差异以及同名文件的旧内容。
+   工具会列出只在历史中出现的路径。如果推送会暴露
    未发布预览里已省略的文件，确认步骤会停止。请去掉 `--update` 另建干净的编号，
    不要手动推送旧分支。这无法撤回已经公开的内容。
 3. **确认**　核对预览和作者信息后，推送打印的实验分支，向 `dev` 开 PR。
    也可在已配置发布权限的可信主机上使用打印的 `--confirm` 命令。使用 fork 时指定
    `--base upstream/dev`，发布时加 `--fork 自己的登录名`。合入前可用
    `bin/hack-af submit --update 20261231-a8f3c291` 保留原编号并更新预览。
+   如果投稿分支合入过 `dev`，先抓取两个分支，核对同步前后实验目录完全相同。
+   将本地 `experiment/编号` 快进到已核对的远端提交，再从研究分支运行 `--update`。
+   若两边历史已经分叉，请先停下来检查。
    [自动投稿](improve.zh-CN.md#5-审阅后再投稿)沿用相同的实验目录结构，从复核过的候选包取文件。
    保留 `harbor/<candidate_commit>` 分支名用于反查，提交给 GitHub 的是独立归档版本。
 4. **收录**　在 PR 的 Checks 中查看同一批 1,000 条公开开发样本的双方均分和差值。

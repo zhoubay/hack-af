@@ -168,17 +168,89 @@ def changed(repo, base, candidate, *paths):
     return {p.decode() for p in changes.split(b"\0")[:-1]}
 
 
-def reference(repo, ancestor, head):
-    """Resolve an exact Git tree for a predictor reference, including integrated archives."""
-    if ancestor == head:
-        parents = revisions.parents(repo, head)
-        if not parents:
-            return head
-        ancestor = parents[0]
+def _shared_archives(repo, dev, head, common):
+    """A direct edit after concurrent merges may inherit archives from both sides."""
+    def records(oid):
+        # One entry per archive binds every nested blob and mode, including tests.
+        rows = _git(repo, "ls-tree", "-z", oid, "--", EXPERIMENTS + "/").split(b"\0")[:-1]
+        require(rows or not trees(repo, oid, EXPERIMENTS), "Invalid experiment directory")
+        return set(rows)
+
+    actual = records(head)
+    return actual <= records(dev) and actual == set().union(*(records(base) for base in common))
+
+
+def source_base(repo, dev, head, *, require_unique=False):
+    """Find the official diff base, or None for a direct edit spanning multiple bases."""
+    common = _git(repo, "merge-base", "--all", dev, head).decode().split()
+    integrated = head in common
+    if len(common) == 1 and not integrated:
+        shared, = common
+        # A test merge and the final merge can share the *proposal* as their
+        # only merge base. Preserve a real direct edit on such a branch, but
+        # never let that shared proposal hide the experiment in either merge.
+        if shared == dev or not trees(repo, shared, EXPERIMENTS) or changed(repo, shared, head, "submission"):
+            return shared, False
+    require(not require_unique or len(common) == 1, "Multiple merge bases. Supply the source's exact diff base.")
+    # No single dev commit represents all inherited archives in this case.
+    # A sync alone has no direct edit and must still resolve its own experiment.
+    if len(common) > 1 and all(changed(repo, base, head, "submission") for base in common):
+        require(_shared_archives(repo, dev, head, common),
+                "Local predictor edits must preserve the shared experiment archives")
+        return None, False
+    # A PR can have merged dev into its own branch, in which case head^1 is
+    # the old proposal. Concurrent merges can even share both parents. Find
+    # the last official first-parent commit included in the source history.
+    newer = _git(repo, "rev-list", "--first-parent", "--parents", dev, "^" + head).splitlines()
+    if newer:
+        boundary = newer[-1].decode().split()[1:]
+        require(boundary, "Fetch the full development history to identify this source")
+        if boundary[0] != head:
+            return boundary[0], integrated
+    # An individual integration commit on dev itself is relative to dev^1.
+    parents = revisions.parents(repo, head)
+    return (parents[0] if parents else head), integrated
+
+
+def experiment_plan(repo, ancestor, head):
+    """Classify only the archive changes introduced by this source."""
     if not changed(repo, ancestor, head, EXPERIMENTS):
-        return head
+        return None
     plan = review(repo, ancestor, head)
     require(plan and plan["kind"] == "experiment", "Expected one experiment reference")
+    return plan
+
+
+def local_experiment(repo, dev, head):
+    """Resolve local previews without treating a new dev archive as a branch deletion."""
+    if dev == head or not (trees(repo, head, EXPERIMENTS) or trees(repo, dev, EXPERIMENTS)):
+        return None
+    ancestor, integrated = source_base(repo, dev, head)
+    if ancestor is None:
+        return None
+    # Older dev merges (e.g. #13) stored study notes here before round
+    # submissions existed. Only recognize them in already integrated history.
+    if (integrated and not trees(repo, head, ROUNDS, "tools/rounds.py")
+            and all(re.fullmatch(EXPERIMENTS + r"/pr-[1-9][0-9]*\.json", path)
+                    for path in changed(repo, ancestor, head, EXPERIMENTS))):
+        return None
+    plan = experiment_plan(repo, ancestor, head)
+    if plan and ancestor != dev:
+        require(current(repo, dev) == (plan["number"], plan["frozen"]),
+                "Review this experiment against its original round")
+        path = experiment_path(plan["experiment"])
+        existing = trees(repo, dev, path)
+        require(integrated or not existing or existing == trees(repo, head, path),
+                "This experiment ID already has a different archive on dev")
+    return plan
+
+
+def reference(repo, ancestor, head):
+    """Resolve a predictor against its verified source base, never a guessed merge parent."""
+    require(ancestor != head or not revisions.parents(repo, head), "Supply the source's original diff base")
+    plan = experiment_plan(repo, ancestor, head)
+    if not plan:
+        return head
     return head + ":" + experiment_path(plan["experiment"])
 
 

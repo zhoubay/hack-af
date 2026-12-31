@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from tools import improve_publish as publish
-from tools import improve_review, rounds
+from tools import attempt_archive, improve_review, pr_credit, research_refs, rounds
 from tools import trial_links as links
 
 
@@ -323,6 +323,25 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn("tests/test_engineering_only.py", files)
         self.assertNotIn("proposal.md", files)
         self.assertEqual(rounds.official(self.remote, head), rounds.official(self.repo, self.base))
+        self.assertNotIn(b"test_engineering_only", (out / "review/changes.patch").read_bytes())
+        self.assertTrue((proposal / "tests/test_engineering_only.py").is_file())
+
+        # Supply the trusted task metadata of a research PR at the API boundary.
+        # The receiver has the archive only. Stage credit from its real Git objects.
+        metadata = self.client.prs[0]
+        metadata["user"]["id"] = 31
+        metadata["created_at"] = "2026-12-31T12:00:00Z"
+        binding = dict(task="T001", base_commit=self.base, references=[],
+                       candidate_commit=row["candidate_commit"], patch_sha256=row["patch_sha256"])
+        metadata["body"] += "\n\n" + research_refs.section(binding)
+        proposal_id = dict(proposal="Q001", reason="Reviewed this program and its implementation.")
+        with patch(__name__ + ".UPSTREAM", links.PROJECT), patch.object(pr_credit, "ROOT", self.remote), \
+                patch.object(attempt_archive, "ROOT", self.source):
+            preview = attempt_archive.stage_pr(self.client, pr["number"], branch="dev", proposal=proposal_id)
+        self.assertFalse(preview["written"])
+        self.assertEqual(preview["record"]["experiment_commit"], head)
+        self.assertEqual(preview["record"]["candidate_commit"], row["candidate_commit"])
+        self.assertEqual(preview["record"]["patch_sha256"], row["patch_sha256"])
 
     # Patch only the publisher clock. Git subprocess polling also sleeps.
     @patch("tools.improve_publish.time")

@@ -58,6 +58,12 @@ establish a conflict. Selection and combination review read the validated
 nested program. Use a single experiment head or its individual merge, never
 a range containing several archives.
 An already fetched historical pair remains reviewable after the PRs close.
+For a synced branch, select a dev revision that includes the sync's official
+parent. The tool uses the latest official first-parent commit included in
+the source. A supplied diff base cannot reassign a different
+experiment to that branch. Local comparisons also identify experiments by the
+branch's own changes. For a direct edit, the requested dev remains the baseline
+even if it has since collected other experiments.
 Windows users with local objects can run `.\bin\hack-af.cmd combination-review`
 in PowerShell. Task preparation and trials require Linux amd64.
 
@@ -108,7 +114,9 @@ Add `--combined FULL_SHA` to identify a separately authored C. Repeat
 `--comparison path/to/comparison.json` for any available A, B and C reports.
 Local objects must include each measured commit, including temporary GitHub
 merge commits. Reports must share the same dev revision, panel, settings and
-per-case baseline. The table also counts matching candidate scores and
+per-case baseline. For a local experiment report, `comparison_base` pins
+the requested dev while `sources.base.commit` pins the frozen scoring baseline.
+The table also counts matching candidate scores and
 different validity statuses. Empty entries mean unmeasured. The tool runs
 no prediction and cannot authorize a promotion. Use `--json` for automation.
 
@@ -167,6 +175,10 @@ reviewed evidence and verify author identities and consent.
   base with dev. For an integrated PR this is determined against the first
   parent of the actual merge commit. The tool requires the current GitHub
   head to match. If it moved, use an authorized archived version or re-review.
+  A PR adding one validated round experiment with a changed `submission/`
+  tree can be a target or source. Author tests alone do not qualify.
+  For a merged archive the entire experiment directory must match the PR head.
+  Quick adoption still requires an integrated change to the official predictor.
 - Roles are `idea`, `implementation`, `integration`, `replication` and
   `counterexample`. Describe a direct use with `uses`, `rewrites`, `replicates`,
   `improves`, `challenges`, `compares` or `replaces`. Omit read-only context. Supply

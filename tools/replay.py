@@ -138,7 +138,7 @@ def reconstruct(row, patch, temp):
     revisions.snapshot(repo, base, original)
     rules.diff(original, proposal)
     work = temp / "canonical.git"
-    candidate, _ = improve_review._candidate(repo, base, files, work)
+    candidate, _ = improve_review._candidate(repo, base, files, work, include_engineering=True)
     require(candidate == row["evidence"]["candidate_commit"]
             and improve_review.patch_bytes(work, base, candidate) == patch,
             "Reconstructed candidate or canonical patch differs from the attempt")

@@ -126,6 +126,8 @@ def _experiment(repo, identifier, files, note):
 def from_review(repo, review, identifier, number, frozen):
     """Build a reproducible archive from an already verified Git bundle, never the working tree."""
     base, candidate = review["base_commit"], review["candidate_commit"]
+    require(all(rounds.TEST.fullmatch(p) for p in rounds.changed(repo, base, candidate, "tests")),
+            "Re-review for round submission before publishing a bundle with engineering tests")
     inherited = _inherited_tests(repo, base)
     files = {p: item for p, item in rounds.official(repo, candidate).items()
              if (p, item.oid) not in inherited}
@@ -220,6 +222,38 @@ def history_only(repo, base, commit, identifier, *, published=None):
                    for p in rounds.entries(repo, oid, prefix) if p not in current})
 
 
+def _preview_history(repo, base, commit, plan):
+    """Walk only verified same-round previews and unchanged merges of official dev."""
+    identifier = plan["experiment"]
+    path = rounds.experiment_path(identifier)
+    # A preview has dev first. A normal 'git merge dev' on the proposal has
+    # dev second. Side branches reachable through dev are not official tips.
+    official = {oid: i for i, oid in enumerate(_git(repo, "rev-list", "--first-parent", base).decode().split())}
+    history = set()
+    tip, newest = commit, 0
+    while True:
+        history.add(tip)
+        parents = revisions.parents(repo, tip)
+        require(len(parents) in (1, 2) and (tip != commit or parents[0] == base),
+                "Refresh the preview against the current dev")
+        anchors = [p for p in parents if p in official]
+        require(len(anchors) == 1 and official[anchors[0]] >= newest, "Unexpected dev history on the experiment branch")
+        anchor, = anchors
+        newest = official[anchor]
+        prior = rounds.review(repo, anchor, tip)
+        require(prior and prior["kind"] == "experiment" and prior["experiment"] == identifier
+                and prior["number"] == plan["number"] and prior["frozen"] == plan["frozen"],
+                "Unexpected history on the experiment branch")
+        if len(parents) == 1:
+            return history
+        if parents[1] == anchor:
+            require(rounds.trees(repo, parents[0], path) == rounds.trees(repo, tip, path),
+                    "A dev sync must preserve the entire experiment")
+            tip = parents[0]
+        else:
+            tip = parents[1]
+
+
 def publish(repo, base, commit, *, fork=None, client=None):
     """Explicit opt-in. Only publish the exact reviewed branch and its packaging history."""
     require(re.fullmatch("[a-f0-9]{40}", commit) and revisions.commit(repo, commit) == commit,
@@ -229,21 +263,7 @@ def publish(repo, base, commit, *, fork=None, client=None):
     identifier = plan["experiment"]
     branch = "experiment/" + identifier
     require(revisions.commit(repo, "refs/heads/" + branch) == commit, "Preview changed. Review again.")
-    # Every non-dev ancestor that would be pushed must also be an isolated package.
-    tip = commit
-    history = set()
-    while True:
-        history.add(tip)
-        parents = revisions.parents(repo, tip)
-        require(len(parents) in (1, 2) and (tip != commit or parents[0] == base),
-                "Refresh the preview against the current dev")
-        _git(repo, "merge-base", "--is-ancestor", parents[0], base)
-        prior = rounds.review(repo, parents[0], tip)
-        require(prior and prior["kind"] == "experiment" and prior["experiment"] == identifier,
-                "Unexpected history on the experiment branch")
-        if len(parents) == 1:
-            break
-        tip = parents[1]
+    history = _preview_history(repo, base, commit, plan)
     project = trial_links.PROJECT
     target = project
     client = client or improve_publish.GitHub()

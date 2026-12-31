@@ -96,7 +96,8 @@ def _prepare(repo, client, line, pr, comments, records, ledger):
             proof[qid]["method"] = adopted[qid]["method"]
     fork, = _git(repo, "merge-base", "--all", base, head).decode().split()
     ref = dict(pr=n, base=fork, head=head, merge=merge)
-    target = open_credit._identity(repo, client, ref, line)
+    submitted = max(s["source"]["created_at"] for s in sources)
+    target = open_credit._identity(repo, client, ref, line, submitted=submitted)
     review = dict(owner_id=owner["id"], base=base, tree=tree, comments=proof)
     row = dict(id=max(c["id"] for c in proof.values()), target=target, roles=["implementation"],
                reason=notes.pop(), sources=sources, review=review)

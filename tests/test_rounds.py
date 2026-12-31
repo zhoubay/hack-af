@@ -18,7 +18,8 @@ from zipfile import ZipFile
 from test_paired import case, write_report
 from test_round_scores import runtime
 from tools import (combination_review, compare, evidence, improve_review, leaderboard_page, leaderboard_profiles,
-                   lineage, pr_credit, pr_gate, pr_inputs, promotions, revisions, round_scores, rounds, submit)
+                   lineage, open_credit, pr_credit, pr_gate, pr_inputs, promotions, revisions, round_scores,
+                   rounds, submit)
 
 
 class ExperimentTests(unittest.TestCase):
@@ -169,6 +170,53 @@ class ExperimentTests(unittest.TestCase):
         self.assertEqual(submit.history_only(self.repo, self.base, clean, fresh), [])
         self.assertEqual(revisions.parents(self.repo, clean), [self.base])
 
+    def test_confirm_update_after_merging_official_dev_into_the_proposal(self):
+        identifier, first = self.proposal()
+        branch = "experiment/" + identifier
+        _, other = self.proposal(3)
+        dev = self.merge(self.base, other)
+        sync = self.merge(first, dev)
+        self.git("update-ref", "refs/heads/" + branch, sync, first)
+        self.write("submission/predict.py", "X = 4\n")
+        _, preview = submit.submit(self.repo, dev, update=identifier)
+        project = {"full_name": "zhoubay/hack-af"}
+
+        def pr(oid):
+            return dict(number=82, state="open", head=dict(sha=oid, repo=project, ref=branch),
+                        base=dict(ref="dev", repo=project))
+
+        client = Mock()
+        client.api.side_effect = [[pr(sync)], pr(preview)]
+        with patch.object(submit.improve_publish, "_tip", side_effect=[dev, sync, preview, dev]):
+            submit.publish(self.repo, dev, preview, client=client)
+        client.push.assert_called_once_with(self.repo, project["full_name"], branch, preview)
+        # A different remote sync has to be inspected and incorporated locally first.
+        remote = self.merge(first, dev, "Another merge")
+        client = Mock()
+        client.api.return_value = [pr(remote)]
+        with patch.object(submit.improve_publish, "_tip", side_effect=[dev, remote]), \
+                self.assertRaisesRegex(ValueError, "Branch changed"):
+            submit.publish(self.repo, dev, preview, client=client)
+        client.push.assert_not_called()
+
+    def test_confirm_rejects_unrelated_or_edited_sync_history_before_network(self):
+        identifier, first = self.proposal()
+        _, other = self.proposal(3)
+        dev = self.merge(self.base, other)
+        sync = self.merge(first, dev)
+        path = rounds.experiment_path(identifier) + "/submission/predict.py"
+        edited = self.edit(sync, {path: "X = 7\n"})
+        changed_sync = self.git("commit-tree", edited + "^{tree}", "-p", first, "-p", dev, "-m", "Edited")
+        unrelated = self.edit(self.base, {"notes": "private\n"})
+        hidden = self.git("commit-tree", sync + "^{tree}", "-p", first, "-p", unrelated, "-m", "Other")
+        client = Mock()
+        for prior in (changed_sync, hidden):
+            self.git("update-ref", "refs/heads/experiment/" + identifier, prior)
+            _, preview = submit.submit(self.repo, dev, update=identifier)
+            with self.subTest(prior=prior), self.assertRaisesRegex(ValueError, "preserve|Unexpected dev history"):
+                submit.publish(self.repo, dev, preview, client=client)
+        self.assertFalse(client.mock_calls)
+
     def test_migrate_only_the_reviewed_git_program_tests_and_sources(self):
         test = "tests/test_predictor_shared.py"
         extras = {"tests/test_stats.py": "# maintenance", "tools/stats.py": "# verify separately"}
@@ -227,6 +275,43 @@ class ExperimentTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ancestry"):
             pr_credit._verify_archive(self.repo, archive, self.base, identifier, number, row)
 
+    def test_round_bundle_filters_only_engineering_tests_before_hashing(self):
+        engineering = "tests/test_local_tool.py"
+        predictor = "tests/test_predictor_extra.py"
+        files = {"submission/predict.py": b"X = 4\n", "submission/RULES.md": b"Method\n",
+                 predictor: b"# author test\n", engineering: b"# stay local\n"}
+        number, frozen = rounds.current(self.repo, self.base)
+        identifier = "20261231-87654321"
+        for local in (False, True):
+            work = self.root / f"proposal-{local}.git"
+            candidate, _ = improve_review._candidate(self.repo, self.base, files, work, include_engineering=local)
+            patch_data = improve_review.patch_bytes(work, self.base, candidate)
+            self.assertEqual(engineering.encode() in patch_data, local)
+            self.assertIn(predictor.encode(), patch_data)
+            row = dict(pr=72, base_commit=self.base, candidate_commit=candidate,
+                       patch_sha256=sha256(patch_data).hexdigest())
+            if local:
+                with self.assertRaisesRegex(ValueError, "engineering tests"):
+                    submit.from_review(work, row, identifier, number, frozen)
+            else:
+                archive = submit.from_review(work, row, identifier, number, frozen)
+                pr_credit._verify_archive(work, archive, archive, identifier, number, row)
+
+    @unittest.skipIf(os.name == "nt", "The proposal reader requires descriptor-relative Linux paths")
+    def test_local_replay_retains_engineering_tests_on_an_open_round(self):
+        from tools import replay
+
+        test = "tests/test_local_tool.py"
+        files = {"submission/predict.py": b"X = 4\n", "submission/RULES.md": b"Method\n",
+                 test: b"# local replay only\n"}
+        work = self.root / "local.git"
+        candidate, _ = improve_review._candidate(self.repo, self.base, files, work, include_engineering=True)
+        change = improve_review.patch_bytes(work, self.base, candidate)
+        row = dict(base_commit=self.base, attempt_id="A" + "1"*20, evidence=dict(candidate_commit=candidate))
+        with patch.object(replay, "ROOT", self.repo), TemporaryDirectory() as folder:
+            _, proposal = replay.reconstruct(row, change, Path(folder))
+            self.assertEqual((proposal / test).read_bytes(), files[test])
+
     def test_preview_rejects_whitespace_and_counts_directories_and_catalog_bytes(self):
         for name in ("submission/predict.py", "submission/RULES.md", "tests/test_predictor_local.py"):
             self.write(name, " \t\n")
@@ -270,6 +355,33 @@ class ExperimentTests(unittest.TestCase):
         with patch.object(compare, "image_id") as docker, self.assertRaisesRegex(ValueError, "cannot be promoted"):
             compare.run(args)
         docker.assert_not_called()
+
+    @unittest.skipIf(os.name == "nt", "Linux evaluator uses descriptor-relative paths")
+    def test_local_review_uses_branch_changes_but_preserves_requested_baseline_and_pr_gate(self):
+        direct = self.edit(self.base, {"submission/predict.py": "X = 7\n"})
+        identifier, proposal = self.proposal(2)
+        _, other = self.proposal(3)
+        dev = self.merge(self.base, other)
+        for tip, expected, baseline in ((direct, 7, dev), (proposal, 2, self.initial)):
+            folder = self.root / tip
+            folder.mkdir()
+            result = compare.prepare(self.repo, dev, tip, folder)
+            self.assertEqual(result["sources"]["base"]["commit"], baseline)
+            self.assertEqual((folder / "candidate/submission/predict.py").read_text(), f"X = {expected}\n")
+            if tip == proposal:
+                self.assertEqual(result["round"]["experiment"], identifier)
+            else:
+                self.assertNotIn("round", result)
+        merged = self.merge(dev, direct)
+        with self.assertRaisesRegex(ValueError, "Direct predictor PRs"):
+            compare.prepare(self.repo, dev, merged, self.root, head=direct)
+        mixed = self.edit(proposal, {"submission/predict.py": "X = 9\n"})
+        with self.assertRaisesRegex(ValueError, "only add one experiment"):
+            compare.prepare(self.repo, dev, mixed, self.root)
+        edited = self.edit(proposal, {rounds.experiment_path(identifier) + "/submission/predict.py": "X = 9\n"})
+        collision = self.git("commit-tree", edited + "^{tree}", "-p", self.base, "-m", "Independent proposal")
+        with self.assertRaisesRegex(ValueError, "different archive"):
+            compare.prepare(self.repo, self.merge(dev, proposal), collision, self.root)
 
     def test_publish_to_a_direct_fork_checks_the_parent_before_pushing(self):
         identifier, head = self.proposal()
@@ -412,6 +524,192 @@ class ExperimentTests(unittest.TestCase):
                 self.assertEqual(report["text_conflicts"]["B_then_A"], ["submission/predict.py"])
         with self.assertRaisesRegex(ValueError, "one new experiment"):
             combination_review.review(self.repo, self.base, self.merge(after_a, b), b)
+
+    def test_synced_source_keeps_its_program_before_and_after_integration(self):
+        identifier, a = self.proposal(2)
+        _, b = self.proposal(3)
+        after_b = self.merge(self.base, b)
+        sync = self.merge(a, after_b)
+        docs = self.edit(after_b, {"README.md": "updated\n"})
+        again = self.merge(sync, docs)
+        integrated = self.merge(docs, again)
+        for dev, head, origin in ((after_b, sync, after_b), (integrated, sync, after_b),
+                                  (integrated, again, docs), (integrated, integrated, docs)):
+            with self.subTest(dev=dev, head=head):
+                report = combination_review.review(self.repo, dev, head, b)
+                self.assertEqual(report["diff_bases"]["A"], origin)
+                for order in ("A_then_B", "B_then_A"):
+                    self.assertEqual(report["text_conflicts"][order], ["submission/predict.py"])
+                if dev != head:
+                    self.assertEqual(rounds.local_experiment(self.repo, dev, head)["experiment"], identifier)
+        with self.assertRaisesRegex(ValueError, "diff base changes"):
+            combination_review.review(self.repo, integrated, sync, b, left_base=a)
+        with self.assertRaisesRegex(ValueError, "original diff base"):
+            rounds.reference(self.repo, sync, sync)
+
+    def test_concurrent_sync_cannot_swap_archives_or_block_a_direct_edit(self):
+        _, a = self.proposal(2)
+        _, b = self.proposal(3)
+        dev = self.merge(self.base, b)
+        sync = self.merge(a, dev)
+        integrated = self.merge(dev, a)
+        self.assertCountEqual(self.git("merge-base", "--all", integrated, sync).split(), [a, dev])
+        with self.assertRaisesRegex(ValueError, "diff base changes"):
+            combination_review.review(self.repo, integrated, sync, b, left_base=a)
+        report = combination_review.review(self.repo, integrated, sync, b, left_base=dev)
+        self.assertEqual(report["text_conflicts"]["A_then_B"], ["submission/predict.py"])
+        direct = self.edit(sync, {"submission/predict.py": "X = 8\n"})
+        _, other = self.proposal(4)
+        for tip in (integrated, self.merge(integrated, other)):
+            self.assertIsNone(rounds.local_experiment(self.repo, tip, direct))
+            report = combination_review.review(self.repo, tip, direct, b, left_base=sync)
+            self.assertEqual(report["text_conflicts"]["A_then_B"], ["submission/predict.py"])
+            combined = combination_review.review(self.repo, tip, a, b, combined=direct)
+            self.assertEqual(combined["commits"]["C"], direct)
+        with self.assertRaisesRegex(ValueError, "diff base changes"):
+            combination_review.review(self.repo, integrated, direct, b, left_base=a)
+        for source in (a, b):
+            paths = rounds.changed(self.repo, self.base, source)
+            path = next(p for p in paths if p.endswith("/predict.py"))
+            for edits in ({path: "X = 9\n"}, dict.fromkeys(paths)):
+                mixed = self.edit(direct, edits)
+                with self.assertRaisesRegex(ValueError, "preserve the shared experiment"):
+                    rounds.local_experiment(self.repo, integrated, mixed)
+        docs = self.edit(self.base, {"README.md": "independent changes\n"})
+        research = self.edit(self.merge(docs, dev), {"submission/predict.py": "X = 8\n"})
+        current = self.merge(dev, self.merge(dev, docs))
+        self.assertCountEqual(self.git("merge-base", "--all", current, research).split(), [docs, dev])
+        self.assertIsNone(rounds.local_experiment(self.repo, current, research))
+
+    def test_preview_and_actual_merge_share_the_proposal_as_their_only_common_base(self):
+        identifier, a = self.proposal(2)
+        _, refresh = self.proposal(2, update=identifier)
+        _, b = self.proposal(3)
+        preview = self.merge(self.base, a, "Test merge")
+        integrated = self.merge(self.base, a, "Actual merge")
+        for head in (preview, refresh):
+            with self.subTest(head=head):
+                self.assertEqual(self.git("merge-base", "--all", integrated, head), a)
+                report = combination_review.review(self.repo, integrated, head, b)
+                self.assertEqual(report["diff_bases"]["A"], self.base)
+                self.assertEqual(report["text_conflicts"]["A_then_B"], ["submission/predict.py"])
+                self.assertEqual(rounds.local_experiment(self.repo, integrated, head)["experiment"], identifier)
+        direct = self.edit(a, {"submission/predict.py": "X = 8\n"})
+        self.assertIsNone(rounds.local_experiment(self.repo, integrated, direct))
+
+    def test_historical_study_notes_do_not_turn_into_round_experiments(self):
+        path = "records/experiments/pr-2.json"
+        legacy = self.edit(self.initial, {"tools/rounds.py": None, path: None})
+        study = self.edit(legacy, {path: "{}\n", "README.md": "Pre-round studies\n"})
+        recorded = self.merge(legacy, study)
+        later = self.edit(recorded, {"tools/rounds.py": "installed\n"})
+        self.assertIsNone(rounds.local_experiment(self.repo, later, recorded))
+        with self.assertRaisesRegex(ValueError, "only add one experiment"):
+            rounds.review(self.repo, legacy, recorded)
+        with self.assertRaisesRegex(ValueError, "only add one experiment"):
+            rounds.local_experiment(self.repo, legacy, study)
+
+    @unittest.skipIf(os.name == "nt", "Linux evaluator uses descriptor-relative paths")
+    def test_round_comparison_reports_reopen_against_the_requested_dev(self):
+        _, a = self.proposal(2)
+        _, b = self.proposal(3)
+        dev = self.merge(self.base, b)
+        sync = self.merge(a, dev)
+        integrated = self.merge(dev, sync)
+        catalog = self.edit(dev, {"rules/catalog.json": "{}\n"})
+        merge = self.merge(catalog, sync)
+        version, panel = evidence.panel(12)
+        settings = dict(split="development", seed=42, timeout_sec=120, evaluator_version="0.1.0",
+                        dataset_version=version, index_sha256=compare.install_dev.INDEX,
+                        scorer_image="sha256:" + "4" * 64, runner_image="sha256:" + "5" * 64)
+        cases = [dict(id=k, length=n, base_score=.25, candidate_score=.5,
+                      base_status="ok", candidate_status="ok") for k, n in panel]
+        path = self.root / "comparison.json"
+        for tip, left, candidate, head in ((dev, a, a, None), (dev, sync, sync, None),
+                                           (integrated, sync, sync, None), (dev, sync, integrated, None),
+                                           (catalog, sync, merge, sync)):
+            with self.subTest(tip=tip, candidate=candidate), TemporaryDirectory() as folder:
+                data = compare.prepare(self.repo, tip, candidate, Path(folder), head=head)
+                scores = dict(total_cases=12, settings=settings, cases=cases)
+                for side, value in (("base", .25), ("candidate", .5)):
+                    scores[side] = dict(submission_sha256=data["sources"][side]["submission_sha256"],
+                                        valid_rate=1, successful_cases=12, median_runtime_sec=.2, reward=value)
+                data.update(mode="development", tier="quick", scores=scores)
+                path.write_text(json.dumps(data))
+                report = combination_review.review(self.repo, tip, left, b, comparisons=[path])
+                self.assertEqual(report["evidence"]["rows"]["A"]["score"], .5)
+                if head is None:
+                    self.assertEqual(data["comparison_base"], tip)
+                    path.write_text(json.dumps(dict(data, comparison_base=self.base)))
+                    with self.assertRaisesRegex(ValueError, "different baseline"):
+                        combination_review.review(self.repo, tip, left, b, comparisons=[path])
+                else:
+                    self.assertNotIn("comparison_base", data)
+                    path.write_text(json.dumps(dict(data, comparison_base=tip, origin=dict(base=dev))))
+                    with self.assertRaisesRegex(ValueError, "CI measurement"):
+                        combination_review.review(self.repo, tip, left, b, comparisons=[path])
+                if candidate != left:
+                    path.write_text(json.dumps(data))
+                    with self.assertRaisesRegex(ValueError, "Comparison must measure"):
+                        combination_review.review(self.repo, tip, a, b, comparisons=[path])
+                data["round"]["experiment"] = "20261231-00000000"
+                path.write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, "Unverified round"):
+                    combination_review.review(self.repo, tip, left, b, comparisons=[path])
+
+    def test_open_credit_accepts_archives_as_targets_and_sources_and_binds_the_whole_tree(self):
+        identifier, a = self.proposal(2)
+        _, b = self.proposal(3)
+        dev = self.merge(self.base, b)
+        sync = self.merge(a, dev)
+        integrated = self.merge(dev, sync)
+        _, promotion = submit.promote(self.repo, integrated, identifier)
+        final = self.merge(integrated, promotion)
+        client = Mock()
+        prs = {}
+
+        def pr(n, head, merge=None):
+            prs[n] = dict(number=n, base=dict(repo=dict(full_name="zhoubay/hack-af"), ref="dev"),
+                          head=dict(sha=head), merged=bool(merge), merge_commit_sha=merge,
+                          merged_at="2026-12-31T02:00:00Z", user=dict(type="User", login=f"user{n}", id=n))
+
+        client.api.side_effect = lambda path: prs[int(path.split("/")[-1])]
+        source = dict(pr=82, head=sync, base=dev)
+        decision = dict(id=1, target=source, roles=["implementation"], reason="Reviewed program.", sources=[])
+
+        def prepare(tip, **changes):
+            return open_credit.prepare(self.repo, client, dict(decision, **changes),
+                                       lineage.first_parent(self.repo, None, tip))
+
+        pr(82, sync)
+        patch_hash = sha256(improve_review.patch_bytes(self.repo, dev, sync)).hexdigest()
+        self.assertEqual(prepare(dev)["target"]["patch_sha256"], patch_hash)
+        pr(82, sync, integrated)
+        pinned = dict(source, merge=integrated)
+        self.assertEqual(prepare(integrated, target=pinned)["target"]["patch_sha256"], patch_hash)
+        pr(84, promotion, final)
+        row = prepare(final, target=dict(pr=84, head=promotion, base=integrated, merge=final),
+                      sources=[dict(source=source, kind="uses", reason="Adopted the archived program.")])
+        self.assertEqual(row["sources"][0]["source"]["contributor"], "user82")
+        with self.assertRaisesRegex(ValueError, "Quick adoption"):
+            open_credit._identity(self.repo, client, pinned, lineage.first_parent(self.repo, None, final),
+                                  submitted="2026-12-31T01:00:00Z")
+        # Even if the program matches, a changed method, rule or test cannot inherit this credit.
+        path = rounds.experiment_path(identifier) + "/tests/test_predictor_extra.py"
+        edited = self.edit(integrated, {path: "# different\n"})
+        altered = self.git("commit-tree", edited + "^{tree}", "-p", dev, "-p", sync, "-m", "Edited")
+        pr(82, sync, altered)
+        with self.assertRaisesRegex(ValueError, "exact experiment"):
+            prepare(altered)
+        self.write("tests/test_predictor_repeat.py", "# test only\n")
+        _, repeat = self.proposal(1)
+        for base, head, error in ((self.base, repeat, "predictor change"),
+                                  (dev, self.edit(dev, {"README.md": "docs"}), "predictor change"),
+                                  (dev, self.edit(sync, {"README.md": "mixed"}), "only add one experiment"),
+                                  (self.base, self.merge(a, b), "one new experiment")):
+            pr(82, head)
+            with self.subTest(head=head), self.assertRaisesRegex(ValueError, error):
+                prepare(base, target=dict(source, head=head, base=base))
 
     def test_promotion_keeps_later_shared_tests_and_provenance_and_rejects_rollbacks(self):
         self.write("submission/RULES.md", "New program explanation\n")

@@ -59,6 +59,30 @@ def _quick(ref, *, client=None, ledger=None, repo=None):
                 **{k: record[k] for k in fields})
 
 
+def _verify_change(repo, base, candidate, tip, merged, *, pinned_merge, adoption):
+    """Bind credit to the original PR patch and, for archives, the exact accepted tree."""
+    from tools import improve_review, rounds
+
+    paths = improve_review._git(repo, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
+                                "--no-textconv", base, candidate, "--", "submission/", rounds.EXPERIMENTS)
+    require(paths, "Expected a predictor change")
+    root = rounds.EXPERIMENTS.encode()
+    if any(p == root or p.startswith(root + b"/") for p in paths.split(b"\0")):
+        require(not adoption, "Quick adoption requires an integrated official predictor change")
+        plan = rounds.experiment_plan(repo, base, candidate)
+        require(plan and plan["submission"] != plan["frozen"]["submission"], "Expected a predictor change")
+        if merged:
+            path = rounds.experiment_path(plan["experiment"])
+            require(rounds.experiment_plan(repo, tip, merged) == plan
+                    and rounds.trees(repo, merged, path) == rounds.trees(repo, candidate, path),
+                    "Verify the exact experiment accepted at integration")
+        return
+    if pinned_merge:
+        require(improve_review._git(repo, "diff", "--name-only", "--no-ext-diff", "--no-textconv",
+                                    tip, merged, "--", "submission/"),
+                "No predictor change survived integration")
+
+
 def _identity(repo, client, ref, line, *, ledger=None, submitted=None):
     """Recheck IDs on both preview and acceptance. Never trust names supplied in a draft."""
     from tools import experiment_archive, improve_review
@@ -75,7 +99,7 @@ def _identity(repo, client, ref, line, *, ledger=None, submitted=None):
                 and data["head"]["sha"] == candidate, "PR head or target changed")
         # A contributor must not attribute earlier dev changes to a later docs-only PR.
         # For a merged PR reconstruct the pre-integration tip from the accepted merge.
-        tip = line[-1]
+        tip, merged = line[-1], None
         if data.get("merged"):
             merged = data["merge_commit_sha"]
             require(merged in line and line.index(merged) > 0, "Fetch the integrated dev history")
@@ -86,13 +110,9 @@ def _identity(repo, client, ref, line, *, ledger=None, submitted=None):
             require(data.get("merged") is True and data["merge_commit_sha"] == ref["merge"],
                     "Review the final integrated PR revision")
             require(not submitted or submitted < data["merged_at"], "Quick work must precede the downstream merge")
-            require(improve_review._git(repo, "diff", "--name-only", "--no-ext-diff", "--no-textconv",
-                                        tip, ref["merge"], "--", "submission/"),
-                    "No predictor change survived integration")
         require(base in line and improve_review._git(repo, "merge-base", "--all", tip, candidate)
                 .decode().split() == [base], "Fetch the exact PR head and use its unique dev merge base")
-        require(improve_review._git(repo, "diff", "--name-only", "--no-ext-diff", "--no-textconv",
-                                   base, candidate, "--", "submission/"), "Expected a predictor change")
+        _verify_change(repo, base, candidate, tip, merged, pinned_merge="merge" in ref, adoption=bool(submitted))
         digest = sha256(improve_review.patch_bytes(repo, base, candidate)).hexdigest()
         author = data["user"]
         if author.get("type") or author["id"] == INTEGRATION_APP[0]:

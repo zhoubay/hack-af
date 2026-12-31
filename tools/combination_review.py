@@ -102,13 +102,16 @@ def _files(dev, left, right, left_base, right_base):
 
 
 def _origin(repo, dev, head, explicit):
-    common = _git(repo, "merge-base", "--all", dev, head).decode().split()
-    if explicit is None:
-        require(len(common) == 1, "Multiple merge bases. Supply the source's exact diff base.")
-        return common[0], head in common
-    require(_oid(explicit) and _git(repo, "merge-base", explicit, head).decode().strip() == explicit,
-            "The supplied diff base must be an ancestor of the source")
-    return explicit, head in common
+    base, integrated = rounds.source_base(repo, dev, head, require_unique=explicit is None)
+    if explicit is not None:
+        require(_oid(explicit) and _git(repo, "merge-base", explicit, head).decode().strip() == explicit,
+                "The supplied diff base must be an ancestor of the source")
+    if explicit and explicit != base:
+        # With several shared archives, a direct edit needs a base containing
+        # the complete inherited set. Otherwise pin the official archive state.
+        require(not rounds.changed(repo, base or head, explicit, rounds.EXPERIMENTS),
+                "The supplied diff base changes which experiments belong to this source")
+    return explicit or base, integrated
 
 
 def _read_report(repo, path, commits, sources):
@@ -123,16 +126,29 @@ def _read_report(repo, path, commits, sources):
     require(_oid(candidate) and _oid(base), "Comparison uses a different baseline or invalid SHA")
     parents = _git(repo, "rev-list", "--parents", "-1", candidate).decode().split()[1:]
     require(parents == data["candidate_parents"], "Measured commit parents do not match Git history")
-    measurement_base = base
-    if data.get("round", {}).get("kind") == "experiment":
-        require(parents and rounds.review(repo, parents[0], candidate) == data["round"]
-                and base == data["round"]["frozen"]["base"], "Unverified round comparison")
-        measurement_base = parents[0]
-        archive._check_source(data["sources"]["base"], archive._files(repo, base))
-    require(measurement_base == commits["dev"], "Comparison uses a different baseline or invalid SHA")
-    # A GitHub test merge can stand for a PR head only if it contains precisely the same predictor.
     labels = {oid: label for label, oid in commits.items() if label != "dev"}
     label = labels.get(candidate)
+    baseline = sources[commits["dev"]]
+    measurement_base = base
+    if data.get("round", {}).get("kind") == "experiment":
+        if "comparison_base" in data:
+            # Local comparisons accept a branch head or a test merge. A merge
+            # standing in for a head still has to pass the parent and code
+            # checks below, even when the report was generated locally.
+            require(not {"origin", "archive_passed", "reused"}.intersection(data),
+                    "A CI measurement cannot override its PR base with a local comparison base")
+            measurement_base = data["comparison_base"]
+            require(measurement_base == commits["dev"], "Comparison uses a different baseline")
+            plan = rounds.local_experiment(repo, measurement_base, candidate)
+        else:
+            # Exact PR reports (including pre-existing ones) pin dev as parent one.
+            require(parents and parents[0] == commits["dev"], "Comparison uses a different baseline or invalid SHA")
+            measurement_base = parents[0]
+            plan = rounds.experiment_plan(repo, measurement_base, candidate)
+        require(plan and plan == data["round"] and base == plan["frozen"]["base"], "Unverified round comparison")
+        baseline = archive._files(repo, base)
+    require(measurement_base == commits["dev"], "Comparison uses a different baseline or invalid SHA")
+    # A GitHub test merge can stand for a PR head only if it contains precisely the same predictor.
     if label is None and len(parents) == 2 and parents[0] == measurement_base:
         label = labels.get(parents[1])
         tree = rounds.reference(repo, measurement_base, candidate)
@@ -146,7 +162,7 @@ def _read_report(repo, path, commits, sources):
     measured = {}
     for side, key in (("base", "dev"), ("candidate", label)):
         source, summary = data["sources"][side], scores[side]
-        archive._check_source(source, sources[commits[key]])
+        archive._check_source(source, baseline if side == "base" else sources[commits[key]])
         rows = [[r["id"], r["length"], r[side + "_status"], r[side + "_score"]] for r in scores["cases"]]
         metrics = evidence._metrics(scores["settings"], rows)
         require(summary["submission_sha256"] == source["submission_sha256"]
@@ -211,8 +227,10 @@ def review(repo, base, left, right, *, left_base=None, right_base=None, combined
     selected = {}
     for label, oid in inputs.items():
         require(_git(repo, "cat-file", "-t", oid).strip() == b"commit", "Expected a commit, not a tag")
-        ancestor = origins[label] if label in origins else _origin(repo, dev, oid, None)[0]
-        selected[label] = archive._files(repo, rounds.reference(repo, ancestor, oid))
+        # C needs only a program, not a diff against a single original parent.
+        ancestor = origins[label] if label in origins else rounds.source_base(repo, dev, oid)[0]
+        source = oid if ancestor is None else rounds.reference(repo, ancestor, oid)
+        selected[label] = archive._files(repo, source)
         require(not comparisons or oid != dev, "Choose a separate development baseline for comparison reports")
         sources.setdefault(oid, selected[label])
     rows = _files(sources[dev], selected["A"], selected["B"],

@@ -55,8 +55,10 @@ def _complexity(files):
     }
 
 
-def _candidate(repo, base, files, work):
+def _candidate(repo, base, files, work, *, include_engineering=False):
     """Build a single-parent Git object from captured bytes in a disposable index."""
+    from tools import rounds
+
     work.mkdir()
     _git(work, "init", "--quiet", "--bare", "--template=")
     _git(work, "fetch", "--quiet", "--no-tags", str(repo.resolve()), base)
@@ -75,6 +77,9 @@ def _candidate(repo, base, files, work):
             if key not in files:  # Complete replacement of submission, overlay tests.
                 records.append(b"0 " + b"0" * 40 + b"\t" + name + b"\0")
     tests = {name.split(b"/")[1].lower() for name in modes if name.startswith(b"tests/")}
+    # Round credit reconstructs this exact commit and patch from the published
+    # package. Keep local-only tests outside both hashes, never rename them.
+    archive_tests = not include_engineering and _git(work, "ls-tree", base, "--", rounds.ROUNDS)
     for key, data in sorted(files.items()):
         if key != CATALOG and not key.startswith(("submission/", "tests/")):
             continue
@@ -84,6 +89,8 @@ def _candidate(repo, base, files, work):
             if test in tests:
                 raise ValueError("Proposals may only add new test files")
             tests.add(test)
+            if archive_tests and not rounds.TEST.fullmatch(key):
+                continue
         mode = modes.get(name, b"100644")
         if mode not in (b"100644", b"100755"):
             raise ValueError("Expected regular base files")
@@ -227,7 +234,7 @@ def _markdown(result):
 
 
 def review(repo: Path, base_commit: str, proposal: Path, out: Path, *, tier="quick",
-           lineage=None, archive_only=False,
+           lineage=None, archive_only=False, round_submission=False,
            check_only=False, harbor=None, trial_check=None, research_task=None,
            runner_image="hack-af-runner:rc1", scorer_image="hack-af-scorer:rc1") -> dict:
     """Independently score a candidate, leaving the source repository untouched."""
@@ -240,7 +247,8 @@ def review(repo: Path, base_commit: str, proposal: Path, out: Path, *, tier="qui
     with TemporaryDirectory(dir=out.parent, prefix=".review-") as tmp:
         work, evidence = Path(tmp) / "repo.git", Path(tmp) / "evidence"
         evidence.mkdir(mode=0o700)
-        candidate, complexity = _candidate(repo, base_commit, files, work)
+        candidate, complexity = _candidate(repo, base_commit, files, work,
+                                            include_engineering=not round_submission)
         patch = patch_bytes(work, base_commit, candidate)
         if research_task is not None:
             from tools import community
@@ -281,6 +289,8 @@ def review(repo: Path, base_commit: str, proposal: Path, out: Path, *, tier="qui
         for name in (*REPORTS, PIN):
             (evidence / name).write_bytes(files[name])
         (evidence / "review.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
-        (evidence / "review.md").write_text(_markdown(result))
+        note = ("\nRound submission includes only new predictor tests. "
+                "Engineering tests stay in the local export.\n" if round_submission else "")
+        (evidence / "review.md").write_text(_markdown(result) + note)
         evidence.rename(out)
     return result

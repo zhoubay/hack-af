@@ -51,7 +51,9 @@ class ImportTests(unittest.TestCase):
     def test_automatic_proof_uses_merge_parent_even_when_api_base_is_stale(self):
         self.auto_adoption()
         self.t.pr["base"]["sha"] = "f" * 40
-        self.assertEqual(self.stage()["imported"], {"42": self.comment["id"]})
+        with patch.object(open_credit, "_identity", wraps=open_credit._identity) as verify:
+            self.assertEqual(self.stage()["imported"], {"42": self.comment["id"]})
+        self.assertEqual(verify.call_args.kwargs["submitted"], quick.get(fixture.QID)["created_at"])
 
     def test_automatic_integration_preserves_bot_identity_and_consent(self):
         self.auto_adoption()

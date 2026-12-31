@@ -362,7 +362,7 @@ def run(args, *, supervised=False):
             result = improve_review.review(
                 repo, base, proposal, evidence, tier=args.tier, check_only=args.check_only,
                 runner_image=args.runner_image, scorer_image=args.scorer_image,
-                harbor=origin, trial_check=check, research_task=args.research_task,
+                harbor=origin, trial_check=check, research_task=args.research_task, round_submission=args.auto_pr,
                 **({"lineage": lineage} if lineage else {}),
                 **({"archive_only": True} if args.archive_base else {}))
             row.update({key: result[key] for key in

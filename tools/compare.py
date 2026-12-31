@@ -38,11 +38,13 @@ def prepare(repo, base, candidate, temp, head=None, measurement=False):
     if head is not None and (commits != {"base": base, "candidate": candidate}
                              or parents != [base, head]):
         raise ValueError("The proposed merge does not match this PR base and head")
-    # Local review also accepts a single-parent preview or a symbolic ref. Never
-    # silently compare two copies of the official predictor for an archive diff.
-    plan = None
-    if head or rounds.changed(repo, commits["base"], commits["candidate"], rounds.EXPERIMENTS):
-        plan = rounds.review(repo, commits["base"], commits["candidate"], require_promotion=measurement)
+    # An exact PR review always checks the entire proposed merge against dev.
+    # Locally, an older research branch may simply lack newer archives on dev.
+    dev, tip = commits["base"], commits["candidate"]
+    if head is not None:
+        plan = rounds.review(repo, dev, tip, require_promotion=measurement)
+    else:
+        plan = rounds.local_experiment(repo, dev, tip)
     snapshots = commits.copy()
     if plan and plan["kind"] == "experiment":
         # Keep the real merge parents for the PR gate, independently of the
@@ -61,6 +63,8 @@ def prepare(repo, base, candidate, temp, head=None, measurement=False):
               "rules": rules.diff(temp / "base", temp / "candidate")}
     if plan:
         result["round"] = plan
+        if head is None:
+            result["comparison_base"] = dev
     return result
 
 
