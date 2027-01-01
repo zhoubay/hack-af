@@ -1,0 +1,25 @@
+{
+  "base": "9189a10cf682a1dd6601fa9b41290642c9602dbc",
+  "cases": 1000,
+  "evaluator": {
+    ".github/workflows/compare.yml": "b647f61b6aa7930a88ec18bb11f93f256cbe8da2",
+    "Makefile": "cc6fbf3f1164424b6ef5eb4d69feed9d08268ce4",
+    "benchmark": "04b14a248f6ae531569c850b557d6a4cb197efa1",
+    "benchmark.sha256": "8e1aa6b64a117d61543c6f36edb1e85ca60069c9",
+    "tools/compare.py": "f15634fd2ee29aff7706036512a5996ba8665225",
+    "tools/evidence.py": "5516047a4ff4ccd639dd5b6acc27588bc7019fb7",
+    "tools/paired.py": "c6215e91e2f332b3ca70e8bebe293f32aefcdb99",
+    "tools/revisions.py": "12306c77ffe0350b6c6eb569d4d959d9f3439f7a",
+    "tools/round_runtime.py": "8ebc42eda71661ade6f8d2938f1769990a246512",
+    "tools/round_scores.py": "ef5740d814cab5e9a236683d193d0289fcf7f97f",
+    "tools/rounds.py": "f283724a39e1bb46c4b8efb00ddb259818edf86c",
+    "tools/tiers.py": "d9cce83fabc0c548ad6d7099df907688b1eb0166"
+  },
+  "format": 1,
+  "index_sha256": "422c7535b5dda03a312faab751d179df859d1d6778cfcd562f7a7f6f62ebdb6d",
+  "platform": "linux/amd64",
+  "seed": 42,
+  "split": "development",
+  "submission": "fcc7f74b94cc444ebb1a2bf7ec566391037af952",
+  "timeout_sec": 120
+}
