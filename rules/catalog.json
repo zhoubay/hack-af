@@ -4,8 +4,8 @@
     {
       "id": "R001",
       "name": "Choose local labels and contiguous segments",
-      "when": "Assign H, E or C labels before placing the backbone.",
-      "basis": "Phase 2 pilot and BNSWT's uncapped helix objective, cited in RULES.md under Secondary structure. Use the existing nonpolar windows and first-pass helix coverage to decide when to decode again, bridge an interruption or separate distinct nonpolar spans. Extend the ends of long runs once as described in Local boundary extension after segment revision.",
+      "when": "Assign H, E or C labels before placing the backbone (preserved legacy interface and shared hydrophobic-core helpers).",
+      "basis": "Phase 2 pilot and BNSWT's uncapped helix objective, cited in RULES.md under Inherited baseline rules. Preserves hydrophobic_core, refine_helices, revise_segments, decode, secondary, and extend_helix_ends from PRs #42, #59, #66, and #72.",
       "limits": "Bridges can erase real turns and strands. Splitting can interrupt real helices. The gates reflect public development feedback and cases may overlap the counts sample.",
       "code": {"predict.py": ["AA", "secondary", "hydrophobic_core", "refine_helices", "revise_segments", "decode", "extend_helix_ends"]},
       "depends_on": [],
@@ -22,7 +22,7 @@
       "id": "R002",
       "name": "Construct candidate coordinates",
       "when": "Convert a sequence of state indices and the current frame into coordinates.",
-      "basis": "Phase 2 pilot, RULES.md section Geometry and search. Retain the finite list of torsion states. Use near-trans omega of 179 degrees for states 0 to 2 to reduce axial drift, based on development helix geometry.",
+      "basis": "Phase 2 pilot and PR #66 near-trans omega of 179 degrees for helical states 0 to 2.",
       "limits": "The geometry is idealized and excludes side chains. The state list restricts attainable conformations. A small frame change can alter downstream packing even in a coil.",
       "code": {"predict.py": ["rotation", "residue", "STATES", "ATOMS", "STEP", "FRAME", "extend"]},
       "depends_on": []
@@ -30,8 +30,8 @@
     {
       "id": "R003",
       "name": "Partition the sequence into blocks",
-      "when": "Schedule the next span for growth after assignment of local labels.",
-      "basis": "Phase 2 pilot, RULES.md section Geometry and search. Each regular run is grouped with a preceding turn. Long coil runs are split into chunks.",
+      "when": "Schedule the next span for legacy greedy growth.",
+      "basis": "Phase 2 pilot. Each regular run is grouped with a preceding turn. Long coil runs are split into chunks.",
       "limits": "A block boundary can separate two interacting parts of a chain.",
       "code": {"predict.py": ["blocks"]},
       "depends_on": ["R001"]
@@ -39,8 +39,8 @@
     {
       "id": "R004",
       "name": "Sample discrete state alternatives",
-      "when": "Draw candidate states for a block on the first attempt or retry.",
-      "basis": "Phase 2 pilot, RULES.md section Geometry and search. A seeded generator samples hand-written state lists and broadens the choices on retry.",
+      "when": "Draw candidate states for a block in legacy greedy fallback.",
+      "basis": "Phase 2 pilot and PR #35 four-site helical turns in coil blocks.",
       "limits": "The finite sample may omit valid alternatives. Its indices depend on the order of STATES.",
       "code": {"predict.py": ["candidates"]},
       "depends_on": ["R001", "R002"]
@@ -48,9 +48,9 @@
     {
       "id": "R005",
       "name": "Rank candidate blocks",
-      "when": "Order the candidates at a growth step before applying clearance checks.",
-      "basis": "Phase 2 pilot and the first-block centroid hypothesis from PR #8, adapted in RULES.md section Geometry and search. Only first-block compactness uses the candidate CA centroid. The tip retains its origin-based radius initially. Later blocks use the prefix centroid.",
-      "limits": "First-block centering may overcompact extended segments. The tip can retain an origin bias. Compare with origin-based compactness restored while leaving the tip and subsequent ranking unchanged.",
+      "when": "Order candidates in legacy greedy fallback and provide shared squared distance calculation.",
+      "basis": "Phase 2 pilot and PR #8 / PR #28 first-block centroid compactness.",
+      "limits": "First-block centering may overcompact extended segments. The tip can retain an origin bias.",
       "code": {"predict.py": ["build", "distances", "rank"]},
       "depends_on": ["R002"]
     },
@@ -58,7 +58,7 @@
       "id": "R006",
       "name": "Reject close non-neighbor contacts",
       "when": "Check a proposed block internally and against the previously accepted prefix.",
-      "basis": "Phase 2 pilot, RULES.md section Geometry and search. The author chose a clearance margin for nonadjacent backbone atoms.",
+      "basis": "Phase 2 pilot clearance margin of 2.05 angstroms for nonadjacent backbone atoms.",
       "limits": "Passing this check alone does not establish correct geometry or a correct fold.",
       "code": {"predict.py": ["distances", "clear"]},
       "depends_on": ["R002"]
@@ -66,20 +66,55 @@
     {
       "id": "R007",
       "name": "Accept, retry, backtrack or fall back",
-      "when": "Extend the accepted prefix and handle exhausted choices.",
-      "basis": "Phase 2 pilot, RULES.md section Geometry and search. The author set a search budget and a deterministic fallback for exhausted attempts.",
+      "when": "Run legacy greedy backtracking or serve as deterministic fallback if beam search fails.",
+      "basis": "Phase 2 pilot deterministic greedy builder with emergency ideal-helix fallback.",
       "limits": "The greedy search can get trapped. The emergency fallback carries little sequence-specific information.",
       "code": {"predict.py": ["build"]},
       "depends_on": ["R002", "R003", "R004", "R005", "R006"]
     },
     {
+      "id": "R009",
+      "name": "Predict secondary structure with GOR-IV pairs, Kirkwood 3-way MI, and caps",
+      "when": "Assign H, E, and C labels before ensemble beam folding.",
+      "basis": "Combines 19-site GOR-I positional log-odds, GOR-IV 11-class and empirical-Bayes 20x20 conditional pair log-odds, exact symmetric 6-class 3-way Kirkwood mutual information (k=1..4), Eisenberg (1984) 100/180-degree hydrophobic moments, 4-class global Bayes composition prior, and Richardson (1988) N/C-cap boundary DP (decode_caps), followed by inherited hydrophobic_core and refine_helices.",
+      "limits": "Counts come strictly from the 420 V0 AFDB structures and cannot capture long-range beta-sheet pairing partners. Local capping signals can occasionally miss irregular loops or split strained helices.",
+      "code": {"predict.py": ["AA_IDX", "EIS", "CHEM11_GROUPS", "CHEM11", "CHEM6_GROUPS", "CHEM6", "load_ss_v3_tables", "decode_caps", "predict_secondary_v3"]},
+      "depends_on": ["R001"],
+      "tables": [
+        {
+          "path": "ss_counts.json",
+          "sha256": "1528afbf4201f698a9e18cf3cbd2f34bcee8e1e5c9294cd86ba2549d7aaf506f",
+          "source": "AFDB v6 via benchmark/dev.tar.gz (archive SHA-256 8cd455f7efde4ca6d6ebbfff3695ec48fbce45bb38d45a750667535b41d61d89, index SHA-256 422c7535b5dda03a312faab751d179df859d1d6778cfcd562f7a7f6f62ebdb6d).",
+          "method": "Exact raw integer counts aggregated strictly over the 420 V0 rows (ordered path SHA-256 34317a10ec1971f03920798cd62db77e1366a216a32e6c917f66904a08d67ab8, 67,661 centers) using the existing C-alpha distance classification. Independently verified byte-for-byte by tools/verify_ss_counts.py."
+        }
+      ]
+    },
+    {
+      "id": "R010",
+      "name": "Extended Ramachandran states, backward kinematics, virtual C-beta, and turn sampling",
+      "when": "Construct forward and backward fragment alternatives during bidirectional beam search.",
+      "basis": "Adds six canonical Richardson (1981) beta/alpha turn basins to EXT_STATES, cleans E-state sampling, implements exact orthogonal Lie-group C->N inverse kinematics (extend_bwd), tetrahedral L-amino-acid virtual C-beta coordinates (virtual_cb), junction-facing block schedules (blocks_hinge, blocks_hinge_bwd), and turn-motif injection (candidates_v2) with straight state-0 long helices (>=38 residues).",
+      "limits": "Discrete torsion basins exclude unusual loop conformations, and locking long helices to state 0 can under-curve naturally bent coiled coils.",
+      "code": {"predict.py": ["EXT_STATES", "EXT_ATOMS", "EXT_STEP", "EXT_FRAME", "extend_ext", "extend_bwd", "virtual_cb", "blocks_hinge", "blocks_hinge_bwd", "candidates_v2"]},
+      "depends_on": ["R002", "R009"]
+    },
+    {
+      "id": "R011",
+      "name": "Domain-shell Clean6 energy, two-stage consensus beam search, and Boltzmann selection",
+      "when": "Fold and select the final backbone conformation from predicted secondary structure.",
+      "basis": "Scores partial and complete backbones with Kyte-Doolittle radial C-beta hydropathy, 11 A and 14 A nonpolar C-beta contact contrasts, sequence-centered Miyazawa-Jernigan (1996) 11.5 A contact specificity, Hamelryck (2005) 10.5 A HSE-up orientation, beta-sheet CA/N..O H-bonds, and non-rod compactness. Runs 5 Stage-1 beams (fwd/bwd/mid/fwd/bwd, w=10) with geometric diversity pruning and exact 7.5 A prefiltered 2.05 A clearance, extracts Boltzmann consensus CA contacts, runs 2 Stage-2 consensus-guided beams (fwd/bwd), and selects the decoy maximizing Boltzmann-weighted pairwise CA distance similarity.",
+      "limits": "Requires ~2.8 s/protein on one CPU core, cannot guarantee global native fold discovery from sequence-only potentials, and distance-matrix consensus is invariant to mirror reflections.",
+      "code": {"predict.py": ["KD_NORM", "MJ", "prep_context", "compute_hse_up", "score_candidates_v7", "score_partial_clean6", "beam_fold", "extract_consensus_contacts", "select_boltzmann_consensus", "build_ensemble"]},
+      "depends_on": ["R005", "R006", "R007", "R009", "R010"]
+    },
+    {
       "id": "R008",
       "name": "Seed the predictor and format the result",
-      "when": "Run the complete prediction and write chain A in input order.",
-      "basis": "Phase 2 pilot predict() and the AF-Contest interface. The seed is reduced modulo 2^32 and the coordinates are formatted as PDB ATOM records.",
+      "when": "Run the complete prediction, center coordinates on the CA centroid, and write chain A in input order.",
+      "basis": "Phase 2 pilot predict() and the AF-Contest interface. Seeds NumPy modulo 2^32, invokes predict_secondary_v3 and build_ensemble, rigidly centers on CA to guarantee PDB coordinate range safety, and formats ATOM records.",
       "limits": "Assumes the task input alphabet and single-chain format. Exact reproducibility requires a matching runtime.",
       "code": {"predict.py": ["NAMES", "predict"]},
-      "depends_on": ["R001", "R007"]
+      "depends_on": ["R001", "R007", "R009", "R011"]
     }
   ]
 }
