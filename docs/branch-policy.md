@@ -61,33 +61,60 @@ Ties are eligible for archival and cannot promote the official predictor.
 
 ### Protect the evaluator
 
-Keep workflow and evaluator changes separate from predictor changes. The independent
-[integrity workflow](../.github/workflows/promotion-integrity.yml) uses
-[pull_request_target](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target)
-on the trusted default branch. It reads GitHub metadata, verifies the
-test merge and compares Git entries for `submission/`, `records/experiments/`,
-`records/rounds/`, `.github/workflows/`, `tools/`, `benchmark/`, `benchmark.sha256` and `Makefile`.
-Its only write is the `Trusted promotion workflow` commit status on the PR head.
-Never add a checkout, artifact download, cache or candidate execution to this job.
-The separate comparison workflow remains on `pull_request` with read permissions.
+The [integrity workflow](../.github/workflows/promotion-integrity.yml) starts
+on protected `dev` when GitHub [requests the comparison](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run).
+When you open a PR against `dev` or push a new commit, the automatic
+comparison requests this check. You need not edit the title or wait for
+a score. The comparison runs with read permissions and still owns
+`Public paired evaluation`.
 
-#### Validate the new trigger ([#71](https://github.com/zhoubay/hack-af/issues/71))
+The request is a notification only. The integrity job verifies the repository,
+run ID, event, workflow ID and path of the automatic PR comparison through
+the Actions API. It requires one open `dev` PR on that exact head across
+all pages, with the same source repository and branch. The GitHub test merge
+must have live `dev` and the PR head as its two parents, in that order.
+The job compares complete Git trees, including file modes. It never checks
+out code, runs the submission or reads artifacts, caches or comparison results.
 
-The [read-only probe](../.github/workflows/promotion-integrity-probe.yml)
-listens for [`workflow_run.requested`](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run)
-from **hack-af · Compare public predictions**. It starts on protected `dev`
-as soon as GitHub requests the comparison. It verifies the run through the
-Actions API, finds one open `dev` PR for its exact head across all pages,
-and checks the source repository, branch and test merge parents. It compares
-Git trees against live `dev` and lists protected paths for mixed changes.
-The probe has read permissions only. The existing integrity workflow
-remains the sole writer of `Trusted promotion workflow`.
+Integrity checks only the separation of inputs and protected files. The
+[round rules](rounds.md) still apply. For example, a direct predictor change
+with a catalog update can pass separation but cannot be promoted. Promotion
+requires the selected submission and its promotion record alone.
+
+| Changes | Integrity decision |
+| --- | --- |
+| `submission/`, `records/experiments/` or `records/rounds/` without protected file changes | Pass separation. The comparison enforces eligibility, scoring and reuse. |
+| None of those three inputs | Allow maintenance changes. Engineering checks still run and the comparison skips Full. |
+| Any of those inputs together with `.github/workflows/`, `tools/`, `benchmark/`, `benchmark.sha256` or `Makefile` | Block and list conflicting files in the run summary. Split the changes into two PRs. |
+
+The only write is the `Trusted promotion workflow` commit status on the
+verified PR head. Before publishing a final status, the job rechecks the
+comparison, PR, live `dev` and test merge. A stale or incomplete check
+can leave a pending status on the original head. It cannot publish success.
+
+#### Find or retry the check
+
+Copy the number after `/actions/runs/` in the automatic comparison URL.
+Find `Integrity for compare run <number>` in the [integrity runs](https://github.com/zhoubay/hack-af/actions/workflows/promotion-integrity.yml).
+These run on `dev`, so filtering by the PR head can miss them. To verify
+automatic execution, check for a first attempt with event `workflow_run`
+and follow the status link on the PR head back to that run.
+
+In **Actions → hack-af · Verify promotion workflow integrity → Run workflow**,
+select `dev`. Enter the numeric run ID from the automatic **Compare public
+predictions** URL for the current PR head. This repeats the live checks
+without requesting a new comparison. A manually dispatched comparison is
+ineligible. Rerunning a comparison does not emit another `requested` event.
+If the head moved, use the new head's automatic run. Retrying integrity
+cannot refresh an outdated score.
+
+#### How the job handles missing evidence
 
 The notification and the Actions API may omit PR numbers for a fork.
 An empty list still requires a unique live match. Each nonempty list must
 identify that same PR unambiguously. The comparison must have been created
 at or after the PR, even if a branch and its commit were reused. If both
-lists are empty, the probe checks the PR's event history for a subsequent
+lists are empty, the job checks the PR's event history for a subsequent
 closure, reopening or base change. It labels the match as inferred. Do
 not count such a match as evidence that this PR triggered the comparison.
 
@@ -101,27 +128,6 @@ Unclassified CLI failures, including generic connectivity errors, stop
 immediately. Tree reads and the final verification have no retries. The
 final check must confirm the same comparison source, PR, live `dev`,
 test merge and tree.
-
-The probe also checks the experiment and round records covered by
-[#77](https://github.com/zhoubay/hack-af/pull/77). Changes to `submission/`,
-`records/experiments/` or `records/rounds/` must stay separate from workflow
-and evaluator changes. Adding or removing either record directory counts.
-Other records, including `records/credits/`, do not trigger this rule.
-The comparison workflow still determines which evaluations run.
-
-1. Once the probe is on the default branch, use the project App to open a
-   maintenance PR against `dev`, then push a second commit. For each head,
-   match the automatic comparison run ID, PR number, head, live base and test
-   merge in the probe summary. Do not edit the PR or rerun the comparison.
-2. To retry only the probe, use **Actions → hack-af · Probe promotion workflow
-   integrity → Run workflow** on `dev`. Enter the numeric run ID from the
-   automatic comparison URL for the current head. Manual comparisons cannot
-   supply evidence. A rerun of the comparison emits no new `requested` event.
-3. Keep the old writer until both automatic runs are verified. In a separate
-   reviewed change replace the old workflow with the verified one, enable
-   its status write, and remove the probe in the same commit. Repeat the App
-   test and check the status on each PR head. Keep both required checks and
-   owner-only merging in place throughout.
 
 ## Repository owner setup
 

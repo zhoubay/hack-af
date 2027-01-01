@@ -10,9 +10,9 @@ import unittest
 from unittest.mock import call, patch
 
 WORKFLOWS = Path(__file__).resolve().parents[1] / ".github/workflows"
-SOURCE = (WORKFLOWS / "promotion-integrity-probe.yml").read_text(encoding="utf-8")
+SOURCE = (WORKFLOWS / "promotion-integrity.yml").read_text(encoding="utf-8")
 SCRIPT = compile(dedent(SOURCE.split("python3 -IB - <<'PY'\n")[1].split("\n          PY")[0]),
-                 "promotion-integrity-probe.yml", "exec")
+                 "promotion-integrity.yml", "exec")
 REPO = {"id": 1512530323, "full_name": "zhoubay/hack-af"}
 BASE, HEAD, MERGE, OLD, NEW, OTHER = (c * 40 for c in "abcdef")
 PULLS = "pulls?state=open&base=dev&per_page=100"
@@ -63,7 +63,7 @@ class IntegrityTests(unittest.TestCase):
             TREE: dict(sha=NEW, truncated=False, tree=self.after),
         }
 
-    def check(self, states=(), error=None, *, publish=True, late=None, initial=None, waits=()):
+    def check(self, states=(), error=None, *, late=None, initial=None, waits=(), head=HEAD, merge=MERGE):
         writes, reads, failed = [], [], []
         replies = {path: iter(rows) for path, rows in (initial or {}).items()}
         self.summary.write_text("")
@@ -77,7 +77,7 @@ class IntegrityTests(unittest.TestCase):
             prefix = "repos/zhoubay/hack-af/"
             self.assertTrue(cmd[2].startswith(prefix))
             path = cmd[2][len(prefix):]
-            if path == "statuses/" + HEAD:
+            if path == "statuses/" + head:
                 self.assertEqual(cmd[3::2], ["-f"] * 4)
                 fields = dict(item.split("=", 1) for item in cmd[4::2])
                 self.assertEqual(fields["context"], "Trusted promotion workflow")
@@ -99,8 +99,7 @@ class IntegrityTests(unittest.TestCase):
                 late()
             return response
 
-        env = dict(self.env, PUBLISH=str(publish).lower())
-        with patch.dict(os.environ, env, clear=True), patch("subprocess.check_output", side_effect=fake), \
+        with patch.dict(os.environ, self.env, clear=True), patch("subprocess.check_output", side_effect=fake), \
                 patch("time.sleep") as sleep:
             if error:
                 with self.assertRaisesRegex(ValueError, error):
@@ -110,7 +109,7 @@ class IntegrityTests(unittest.TestCase):
                 self.assertEqual(reads.count(WORKFLOW), 2 + len(waits))
                 self.assertEqual(reads.count(PULLS), 2 + len(waits) - failed.count(WORKFLOW) - failed.count(RUN))
                 if not failed:
-                    self.assertEqual(reads.count(MERGE_COMMIT), 2)
+                    self.assertEqual(reads.count("git/commits/" + merge), 2)
         self.reads = reads
         self.assertEqual(sleep.call_args_list, [call(delay) for delay in waits])
         self.assertEqual(writes, list(states))
@@ -119,14 +118,31 @@ class IntegrityTests(unittest.TestCase):
     def change(self, name):
         next(row for row in self.after if row["path"] == name)["sha"] = "2" * 40
 
-    def test_only_the_legacy_workflow_can_write_during_the_probe(self):
-        self.assertIn("PUBLISH: 'false'", SOURCE)
-        self.assertNotIn(": write", SOURCE)
-        self.assertIn("statuses: write", (WORKFLOWS / "promotion-integrity.yml").read_text())
-        self.assertIn("Maintenance", self.check(publish=False))
-        self.change("submission")
-        self.change("Makefile")
-        self.check(error="Split", publish=False)
+    def test_only_the_trusted_workflow_writes_the_required_status(self):
+        self.assertFalse((WORKFLOWS / "promotion-integrity-probe.yml").exists())
+        writers = [p.name for p in WORKFLOWS.glob("*.y*ml")
+                   if "Trusted promotion workflow" in p.read_text(encoding="utf-8")]
+        self.assertEqual(writers, ["promotion-integrity.yml"])
+        self.assertEqual(SOURCE.count(": write"), 1)
+        self.assertIn("statuses: write", SOURCE)
+        self.assertNotIn("PUBLISH", SOURCE)
+
+    def test_app_open_and_push_write_only_on_each_current_head(self):
+        self.data[RUN].update(head_repository=REPO, pull_requests=[{"number": 27}])
+        self.pr["head"]["repo"] = REPO
+        self.notice["pull_requests"] = [{"number": 27}]
+        self.assertIn("Maintenance", self.check(("pending", "success")))
+        new_head, new_merge = "3" * 40, "4" * 40
+        self.data[PULLS][-1][0]["head"]["sha"] = new_head
+        self.pr["head"]["sha"] = new_head
+        self.check(error="exactly one", waits=(2, 4, 8))
+        self.pr["merge_commit_sha"] = new_merge
+        self.data["git/commits/" + new_merge] = dict(self.data[MERGE_COMMIT], sha=new_merge,
+                                                     parents=[dict(sha=BASE), dict(sha=new_head)])
+        self.data["actions/runs/451"] = dict(self.data[RUN], id=451, head_sha=new_head)
+        self.notice.update(id=451, head_sha=new_head)
+        self.env["COMPARE_RUN_ID"] = "451"
+        self.assertIn(new_head, self.check(("pending", "success"), head=new_head, merge=new_merge))
 
     def test_fixed_trusted_entry_and_unchanged_read_only_comparison(self):
         comparison = (WORKFLOWS / "compare.yml").read_text(encoding="utf-8")
@@ -168,14 +184,13 @@ class IntegrityTests(unittest.TestCase):
         for event in ("workflow_run", "workflow_dispatch"):
             with self.subTest(event=event), patch.dict(self.env, GITHUB_EVENT_NAME=event):
                 self.data[RUN]["pull_requests"] = [{"number": 123}]
-                for publish in (False, True):
-                    self.check(error="association", publish=publish)
-                    self.assertNotIn(MERGE_COMMIT, self.reads)
+                self.check(error="association")
+                self.assertNotIn(MERGE_COMMIT, self.reads)
                 self.data[RUN]["pull_requests"] = []
                 with patch.dict(self.pr, created_at="2026-12-31T00:00:01Z"):
                     self.check(error="predates")
                 with patch.dict(self.pr, created_at=self.data[RUN]["created_at"]):
-                    self.assertIn("PR #27", self.check(publish=False))
+                    self.assertIn("PR #27", self.check(("pending", "success")))
 
     def test_ambiguous_or_invalid_associations_never_fall_back_to_a_sha_match(self):
         for links in (None, {}, [{}], [{"number": True}], [{"number": "27"}],
@@ -188,11 +203,11 @@ class IntegrityTests(unittest.TestCase):
 
     def test_notification_and_rest_associations_are_both_checked(self):
         self.notice["pull_requests"] = [{"number": 27}]
-        self.assertIn("PR #27", self.check(publish=False))
+        self.assertIn("PR #27", self.check(("pending", "success")))
         self.assertNotIn(EVENTS, self.reads)
         # Nested head metadata may move independently. Check the run's own head and live PR.
         self.data[RUN]["pull_requests"] = [{"number": 27, "head": {"sha": OTHER}}]
-        self.assertIn("PR #27", self.check(publish=False))
+        self.assertIn("PR #27", self.check(("pending", "success")))
         self.notice["pull_requests"] = [{"number": 123}]
         self.check(error="association")
 
@@ -205,7 +220,7 @@ class IntegrityTests(unittest.TestCase):
                 self.check(error="predates current PR state")
                 self.assertNotIn(MERGE_COMMIT, self.reads)
                 self.data[EVENTS] = [[before], [dict(after, created_at=self.data[RUN]["created_at"])]]
-                result = self.check(publish=False)
+                result = self.check(("pending", "success"))
                 self.assertIn("Original PR unconfirmed", result)
                 self.assertEqual(self.reads.count(EVENTS), 2)
         for name in ("closed", "reopened", "base_ref_changed", "automatic_base_change_succeeded"):
@@ -236,7 +251,7 @@ class IntegrityTests(unittest.TestCase):
         self.assertEqual(self.reads.count(MERGE_COMMIT), 2)
         self.assertIn(MERGE, result)
         self.assertNotIn(OTHER, result)
-        self.assertIn("Maintenance", self.check(publish=False, initial={PULLS: [self.data[PULLS][:1]]}, waits=(2,)))
+        self.assertIn("Maintenance", self.check(("pending", "success"), initial={PULLS: [self.data[PULLS][:1]]}, waits=(2,)))
 
     def test_discovery_stops_after_three_retries_without_writing(self):
         for obj, key, value, error in (
@@ -252,8 +267,7 @@ class IntegrityTests(unittest.TestCase):
     def test_discovery_retries_transient_reads_in_one_shared_budget(self):
         initial = {RUN: [http_error(404)], PULLS: [http_error(502, plain=True)],
                    MERGE_COMMIT: [http_error(404)]}
-        result = self.check(publish=False, initial=initial, waits=(2, 4, 8))
-        self.assertIn("Read-only probe", result)
+        result = self.check(("pending", "success"), initial=initial, waits=(2, 4, 8))
         self.assertIn("Maintenance", result)
         self.assertEqual(self.reads.count(PULLS), 4)
         self.assertEqual(self.reads.count(MERGE_COMMIT), 3)
@@ -274,7 +288,7 @@ class IntegrityTests(unittest.TestCase):
                         b"gh: Bad gateway\nPlease retry (HTTP 502)\n"):
             with self.subTest(message=message):
                 error = subprocess.CalledProcessError(1, ["gh", "api"], output=partial, stderr=message)
-                result = self.check(publish=False, initial={PULLS: [error]}, waits=(2,))
+                result = self.check(("pending", "success"), initial={PULLS: [error]}, waits=(2,))
                 self.assertIn("PR #27", result)
                 self.assertNotIn("123", result)
                 self.assertEqual(self.reads.count(PULLS), 3)
@@ -342,7 +356,7 @@ class IntegrityTests(unittest.TestCase):
         for failure, reason in ((dict(self.data[TREE], truncated=True), "Incomplete Git tree"),
                                 (http_error(503), "HTTP 503")):
             with self.subTest(reason=reason):
-                result = self.check(error="HTTP 502", publish=False,
+                result = self.check(("pending",), "HTTP 502",
                                     initial={TREE: [failure], REF: [self.data[REF], http_error(502)]})
                 self.assertIn(reason, result)
                 self.assertIn("HTTP 502", result)
@@ -356,7 +370,7 @@ class IntegrityTests(unittest.TestCase):
                               (2, b"gh: private diagnostic (HTTP 502)")):
             with self.subTest(code=code, message=message):
                 failure = subprocess.CalledProcessError(code, ["gh", "api"], stderr=message)
-                result = self.check(error="GitHub API", publish=False, initial={RUN: [failure]})
+                result = self.check(error="GitHub API", initial={RUN: [failure]})
                 self.assertIn("GitHub API", result)
                 self.assertNotIn("private diagnostic", result)
                 self.assertNotIn("error connecting", result)
@@ -406,7 +420,7 @@ class IntegrityTests(unittest.TestCase):
                     self.assertIn(name, result)
                     self.assertNotIn("Maintenance", result)
                     self.change("tools")
-                    self.assertIn(name, self.check(error="Split", publish=False))
+                    self.assertIn(name, self.check(("pending", "failure"), "Split"))
 
     def test_other_records_do_not_expand_the_protected_scope(self):
         self.after.extend(entry(p, directory=True) for p in ("records", "records/credits", "records/experiments-old"))
