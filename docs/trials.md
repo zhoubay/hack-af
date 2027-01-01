@@ -42,7 +42,7 @@ are separate. For example, the R005 and R009 proposals each lost ground on
 panel and runtime source before comparing results. Do not add deltas across
 runs. The records include reviewed patch excerpts, not all PR discussions.
 To add a record, check the source and attribution, remove private text, commit
-the JSON under `records/experiments/` and review its SHA-256 entry in
+the JSON as `records/studies/pr-N.json` and review its SHA-256 entry in
 `tools/research_history.py`. Only records from the trusted generator whose
 experiment baselines are on the selected first-parent line can enter the task.
 
@@ -116,7 +116,10 @@ Quick and extended results, archived measurements and ties cannot qualify.
 bin/hack-af import-trial --branch "$branch" --trial-id "$trial" --tier full --auto-pr
 ```
 
-With `--auto-pr`, the PR discloses the source, task digest, revision, job and
+With `--auto-pr`, an [open round](rounds.md) is required. A qualifying Full gain
+creates an experiment archive PR. The measured candidate and the pushed archive
+have separate commit IDs in the receipt. Promotion is a separate review.
+The PR discloses the source, task digest, revision, job and
 trial UUIDs and the normal job URL to repository readers. A link does not
 grant Harbor access. A qualifying second trial for the exact same open PR
 can add one reference comment by the PR author. Retargeted, closed, changed
@@ -166,7 +169,8 @@ Hub 上的任务只有固定快照，运行时不能上网获取归档或提 PR�
 
 第一父链和已提交的评测回执用于追踪已合入版本。#2 与 #8 的实验记录单列，
 不计入排行榜。比较时应核对基线、候选、样本数和运行环境。
-补充实验时，在可信生成器的 `records/experiments/` 中添加经审核的 JSON，
+补充人工研究记录时，在可信生成器中添加经审核的 `records/studies/pr-N.json`。
+#2 和 #8 的旧记录继续保留在 `records/experiments/` 原位置。
 同步核对 `tools/research_history.py` 中的摘要。只有实验基线都出现在该版本的
 第一父链上，相关记录才会进入任务。
 
@@ -193,9 +197,10 @@ Hub 上的任务只有固定快照，运行时不能上网获取归档或提 PR�
 
 ### 投稿与反查
 
-显式加 `--auto-pr` 后，程序会重新导入、复测，满足条件时可能创建 fork、
+显式加 `--auto-pr` 后，程序先检查[本轮投稿](rounds.md#中文)是否开放，再导入、复测。满足条件时可能创建 fork、
 推送分支和提交 PR。必须在全部 1,000 条开发样本上独立复测，双方全部有效，
 且候选的平均固定残基 TM-score 严格高于当前 `dev`。12 条、100 条和归档成绩只作参考。
+自动投稿只新增实验目录。回执分别记录实测候选和提交给 GitHub 的归档版本。晋级需另行审核。
 提交会向仓库读者披露实验来源、编号、任务版本和摘要。Hub 链接沿用原访问权限。
 同一候选的另一次合格实验可在原 PR 追加一条关联评论。已改投、已关闭、
 匹配不唯一或分支已变更时停止。

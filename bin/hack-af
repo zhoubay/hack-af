@@ -2,6 +2,9 @@
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 case "${1:-}" in
+    submit|round)
+        exec "${PYTHON:-python3}" -IB -X utf8 "$root/tools/submit.py" "$@"
+        ;;
     harbor|cloud)
         shift
         exec "${PYTHON:-python3}" -IB -X utf8 "$root/tools/cloud_client.py" "$@"
@@ -46,7 +49,9 @@ case "${1:-}" in
         exec "${PYTHON:-python3}" -IB "$root/tools/publish_preflight.py" "$@"
         ;;
     ''|-h|--help)
-        echo 'usage: hack-af {harbor,experiments,brief,claim,contribute,attempts,replay,doctor,improve,import-trial,find-trial,history,preflight,combination-review} ...'
+        echo 'usage: hack-af {submit,round,harbor,experiments,brief,claim,contribute,attempts,replay,doctor,improve,import-trial,find-trial,history,preflight,combination-review} ...'
+        echo '  submit      Preview a round experiment on its own local branch'
+        echo '  round       Prepare a round opening or promote a reviewed experiment'
         echo '  harbor      Run on Harbor (quota, plan, submit, status). Quick (12) or full (1,000) without local Docker.'
         echo '  experiments  List, fetch or archive consented candidate commits and measurements'
         echo '  improve --from-commit SHA [--from-commit SHA] [--reference-commit SHA]'

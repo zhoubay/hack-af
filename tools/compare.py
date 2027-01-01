@@ -15,7 +15,7 @@ KIT = ROOT / "benchmark"
 sys.path[:0] = [str(KIT), str(ROOT)]
 import install_dev
 from evaluator import contest, package, public
-from tools import paired, revisions, rules, tiers
+from tools import paired, revisions, rounds, rules, tiers
 
 SIDES = ("base", "candidate")
 SEED = 42
@@ -32,22 +32,70 @@ def image_id(name):
     return found
 
 
-def prepare(repo, base, candidate, temp, head=None):
+def prepare(repo, base, candidate, temp, head=None, measurement=False):
     commits = {key: revisions.commit(repo, ref) for key, ref in zip(SIDES, (base, candidate))}
     parents = revisions.parents(repo, commits["candidate"])
     if head is not None and (commits != {"base": base, "candidate": candidate}
                              or parents != [base, head]):
         raise ValueError("The proposed merge does not match this PR base and head")
+    # An exact PR review always checks the entire proposed merge against dev.
+    # Locally, an older research branch may simply lack newer archives on dev.
+    dev, tip = commits["base"], commits["candidate"]
+    if head is not None:
+        plan = rounds.review(repo, dev, tip, require_promotion=measurement)
+    else:
+        plan = rounds.local_experiment(repo, dev, tip)
+    snapshots = commits.copy()
+    if plan and plan["kind"] == "experiment":
+        # Keep the real merge parents for the PR gate, independently of the
+        # immutable public baseline and the nested program being measured.
+        commits["base"] = snapshots["base"] = plan["frozen"]["base"]
+        snapshots["candidate"] = commits["candidate"] + ":" + rounds.experiment_path(plan["experiment"])
     sources = {}
     for side, oid in commits.items():
         folder = temp / side
-        revisions.snapshot(repo, oid, folder)
+        revisions.snapshot(repo, snapshots[side], folder)
         receipt = package.pack(folder / "submission", temp / (side + ".zip"))
         sources[side] = {"commit": oid, "catalog_sha256": rules.catalog_digest(folder),
                          "submission_sha256": receipt["submission_sha256"],
                          "archive_sha256": receipt["archive_sha256"]}
-    return {"sources": sources, "candidate_parents": parents,
-            "rules": rules.diff(temp / "base", temp / "candidate")}
+    inherited = False
+    if (plan and plan["kind"] == "experiment" and sources["candidate"]["catalog_sha256"]
+            and sources["candidate"]["catalog_sha256"] != sources["base"]["catalog_sha256"]):
+        inherited = rounds.inherited_catalog(repo, dev, snapshots["candidate"], commits["base"])
+    result = {"sources": sources, "candidate_parents": parents,
+              "rules": rules.diff(temp / "base", temp / "candidate", inherited_catalog=inherited)}
+    if plan:
+        result["round"] = plan
+        if head is None:
+            result["comparison_base"] = dev
+    return result
+
+
+def experiment_tests(repo, data, folder, runner):
+    """Run any author tests in isolation. The official suite and Full checks are independent."""
+    plan = data["round"]
+    files = rounds.package(repo, data["sources"]["candidate"]["commit"],
+                           plan["experiment"], plan["number"])
+    tests = {k: v for k, v in files.items() if rounds.TEST.fullmatch(k)}
+    if not tests:
+        return 0
+    (folder / "tests").mkdir()
+    for name, blob in tests.items():
+        (folder / name).write_bytes(revisions._git(repo, "cat-file", "blob", blob.oid))
+    (folder / "predictor_tests.py").write_bytes((ROOT / "tools/predictor_tests.py").read_bytes())
+    for path in (folder, *folder.rglob("*")):
+        path.chmod(0o755 if path.is_dir() else 0o644)
+    process = subprocess.run([
+        "docker", "run", "--rm", "--init", "--network", "none", "--read-only", "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges", "--user", "65534:65534", "--pids-limit", "256",
+        "--cpus", "2", "--memory", "2g", "--tmpfs", "/tmp:rw,noexec,nosuid,nodev,size=128m",
+        "--mount", f"type=bind,src={folder},dst=/repo,readonly", "--workdir", "/repo",
+        "--entrypoint", "timeout", runner, "300", "python", "-IB", "predictor_tests.py",
+    ], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=330)
+    if process.returncode:
+        raise ValueError("Isolated experiment regressions failed. Check the archived predictor tests.")
+    return len(tests)
 
 
 def grade(plan, temp, out, limit, runner, scorer):
@@ -100,19 +148,41 @@ def score_label(data):
     scores = data["scores"]
     a, b = scores["base"], scores["candidate"]
     change = _change_label(b["reward"] - a["reward"])
-    return (f"Full {scores['total_cases']} · TM {a['reward']:.7f} → {b['reward']:.7f} ({change})"
+    prefix = "Round " + data["round"]["number"] + " · " if "round" in data else ""
+    return (f"{prefix}Full {scores['total_cases']} · TM {a['reward']:.7f} → {b['reward']:.7f} ({change})"
             f" · valid {a['successful_cases']} → {b['successful_cases']}"
             f" · dev {data['sources']['base']['commit'][:7]}")
 
 
 def promotion_summary(data):
     """Compact PR summary from the same validated pairs as the full comparison."""
+    plan = data.get("round", {})
+    outcome = promotion_outcome(data["scores"])
+    if plan.get("kind") == "experiment":
+        note = ("Both predictors need 1,000 valid predictions. Archive blocked." if outcome == "invalid"
+                else "Valid for archival after review, regardless of the score change. The official predictor stays unchanged.")
+        scores = data["scores"]
+        lines = [f"**Experiment {plan['experiment']} · {outcome}.** {note}", "",
+                 score_label(data), "",
+                 f"Unrounded mean fixed TM-score {scores['base']['reward']} → {scores['candidate']['reward']}.",
+                 f"Frozen baseline `{plan['frozen']['base']}`. Public development data only."]
+        if "author_test_files" in data:
+            count = data["author_test_files"]
+            lines.append(f"Author tests passed in isolation ({count} file{'s' if count != 1 else ''})."
+                         if count else "No author tests supplied (optional).")
+        if "reused" in data:
+            lines.append(f"Reused the verified Full result from Actions run {data['reused']}.")
+        elif "fresh_reason" in data:
+            lines.append("Fresh Full measurement. " + data["fresh_reason"])
+        return "\n".join(lines) + "\n"
     title, note = {
         "improved": ("Improved", "Maintainer review is still required."),
         "tie": ("Tie", "See `Public paired evaluation` for the maintainer confirmation command and status."),
         "regressed": ("Regression", "Merge blocked. The mean fixed TM-score decreased."),
         "invalid": ("Invalid predictions", "Merge blocked. Both sides need 1,000/1,000 valid predictions."),
-    }[promotion_outcome(data["scores"])]
+    }[outcome]
+    if plan and outcome == "tie":
+        note = "Round promotions require a strict gain. Merge blocked."
     lines = [
         f"**Full 1,000 · {title}.** {note}", "",
         "The check compares unrounded mean fixed TM-scores when both sides have 1,000 valid predictions. "
@@ -141,13 +211,20 @@ def promotion_summary(data):
         else:
             links.append(f"PR head `{parents[1]}`")
         lines += ["", " · ".join(links)]
+    if plan:
+        lines += ["", f"Selected experiment {plan['experiment']} · round {plan['number']}. Fresh comparison against dev."]
+        lines.append("Official tests and rules stay on dev. Review attribution and any test adoption separately.")
     return "\n".join(lines) + "\n"
 
 
 def summary(data):
     lines = ["# hack-af", ""]
-    if "promotion_passed" in data:
+    decision = "promotion_passed" in data or "archive_passed" in data
+    if decision:
         lines.extend([promotion_summary(data), "<details><summary>Comparison details</summary>", ""])
+    elif data.get("round", {}).get("kind") == "experiment":
+        lines.extend([f"Experiment `{data['round']['experiment']}` · round {data['round']['number']} "
+                      "against its frozen baseline.", ""])
     for label, record in data["sources"].items():
         lines.append(f'- {label.title()} commit `{record["commit"]}`')
         lines.append(f'  - Submission SHA-256 `{record["submission_sha256"]}`')
@@ -161,7 +238,7 @@ def summary(data):
                       paired.markdown(data["scores"])])
         if details := tiers.markdown(data["breakdown"]):
             lines.append(details)
-        if "promotion_passed" in data:
+        if decision:
             lines.append("</details>")
         elif data["review_required"]:
             lines.append("**Check failed.** Review lost validity or a run with no valid outputs.")
@@ -188,22 +265,41 @@ def run(args):
         raise ValueError("Choose a new output directory")
     with TemporaryDirectory(prefix="hack-af-") as tmp:
         temp = Path(tmp)
-        data = prepare(args.repo, args.base, args.candidate, temp, args.require_head)
+        data = prepare(args.repo, args.base, args.candidate, temp, args.require_head, measurement)
+        experiment = data.get("round", {}).get("kind") == "experiment"
+        if experiment and getattr(args, "promotion", False):
+            raise ValueError("An experiment cannot be promoted directly. Compare the separate promotion PR.")
+        if experiment and os.environ.get("MODE") == "maintenance" and os.getenv("GITHUB_ACTIONS") == "true":
+            raise ValueError("Experiment PRs require the round-aware Full workflow")
+        if measurement and "round" in data and os.environ.get("MODE", data["round"]["kind"]) != data["round"]["kind"]:
+            raise ValueError("Workflow and reviewed change disagree on the PR type")
         data["mode"] = "check" if args.check_only else "development"
         args.out.mkdir(parents=True)
         if not args.check_only:
-            result = grade(data, temp, args.out, args.limit,
-                           image_id(args.runner_image), image_id(args.scorer_image))
+            runner = image_id(args.runner_image)
+            scorer = image_id(args.scorer_image)
+            result = None
+            if experiment and measurement:
+                from tools import round_runtime, round_scores
+                data["author_test_files"] = experiment_tests(args.repo, data, temp / "candidate", runner)
+                data["origin"] = round_scores.origin(data, os.environ)
+                data["runtime"] = round_runtime.measure(runner, scorer)
+                result = round_scores.verified_result(data)
+            if result is None:
+                result = grade(data, temp, args.out, args.limit, runner, scorer)
             data["tier"] = tiers.name_for_count(args.limit)
             data["breakdown"] = tiers.breakdown(result["cases"])
             data["scores"] = result
             data["review_required"] = bool(result["regressions"] or
                                            any(result[k]["successful_cases"] == 0 for k in SIDES))
-            if promotion:
+            if experiment and measurement:
+                data["archive_passed"] = promotion_outcome(result) != "invalid"
+                data["review_required"] = not data["archive_passed"]
+            elif promotion:
                 data["promotion_passed"] = promotion_passes(result)
                 data["review_required"] = not data["promotion_passed"]
         report = summary(data)
-        if promotion:
+        if promotion and not experiment:
             # Only the Markdown review gets hints. Never change scores, receipts or the gate.
             from tools import attribution_review
             report += attribution_review.summary(args.repo, args.base, args.candidate, data["scores"])

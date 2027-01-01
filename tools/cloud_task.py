@@ -5,14 +5,13 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 
-from tools import dev_branch, tiers
+from tools import dev_branch, revisions, tiers
 from tools.improve_contract import _oid
 from tools.improve_review import _git
 
 
 VERIFIER_TIMEOUT = {"quick": 600, "full": 1200}
 DEV = dev_branch.ref(dev_branch.DEFAULT)
-_DEVICE = re.compile(rb"(?:CON|NUL|AUX|PRN|COM[0-9]|LPT[0-9])(?:\..*)?", re.I)
 
 
 def _tree(repo, oid):
@@ -68,14 +67,18 @@ def _scope(repo, base, candidate):
 
 def validate(repo: Path, base: str, candidate: str) -> dict[str, tuple[str, int]]:
     """Portable plan check. Never check out files or read the candidate blobs."""
-    from benchmark.evaluator.submission import MAX_BYTES, MAX_DEPTH, MAX_ENTRIES
-
     for oid in (base, candidate):
         if not _oid(oid) or _git(repo, "cat-file", "-t", oid).strip() != b"commit":
             raise ValueError("Expected full commit IDs")
     if _git(repo, "merge-base", base, candidate).strip() != base.encode():
         raise ValueError("Update the candidate to include the current dev commit")
-    root = _scope(repo, base, candidate)
+    return validate_program(repo, _scope(repo, base, candidate))
+
+
+def validate_program(repo, root):
+    """Apply the same Quick program limits after verifying the surrounding diff."""
+    from benchmark.evaluator.submission import MAX_BYTES, MAX_DEPTH, MAX_ENTRIES
+
     files = {}
     remaining, budget = MAX_ENTRIES, MAX_BYTES
 
@@ -87,8 +90,7 @@ def validate(repo: Path, base: str, candidate: str) -> dict[str, tuple[str, int]
             raise ValueError("Missing, empty or oversized submission tree")
         seen = set()
         for name, child in children.items():
-            if (not re.fullmatch(rb"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", name)
-                    or name.endswith(b".") or _DEVICE.fullmatch(name) or name.lower() in seen):
+            if not revisions.portable_component(name) or name.lower() in seen:
                 raise ValueError("Unsupported or ambiguous submission path")
             seen.add(name.lower())
             path = prefix + name.decode("ascii")

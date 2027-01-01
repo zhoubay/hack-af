@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 import time
 from urllib.parse import urlencode
 
-from tools import dev_branch, improve_review, research_refs, trial_links
+from tools import dev_branch, improve_review, research_refs, rounds, trial_links
 
 _LOGIN = r"[A-Za-z0-9][A-Za-z0-9-]{0,38}"
 
@@ -144,7 +144,7 @@ def _proposal(review, agent, login, references=None):
     counts = [review[key] for key in ("wins", "ties", "losses")]
     if not all(type(v) is int and v >= 0 for v in counts) or sum(counts) != n:
         raise PublishError("Invalid paired counts.")
-    title = f"Improve predictor on {n:,} development cases ({review['delta']:+.6f})"
+    title = f"Archive experiment after a {n:,}-case host review ({review['delta']:+.6f})"
     if agent in ("Hub trial", "local trial"):
         attribution = f"Submitted by `{login}` from the Harbor trial referenced below."
     elif agent == "exported proposal":
@@ -157,17 +157,16 @@ def _proposal(review, agent, login, references=None):
         f"Based on community commit `{base}`. Reviewed candidate `{candidate}`.",
         f"Patch SHA-256 `{review['patch_sha256']}`.", "",
         "## Legacy catalog differences (optional)", "", *rules, "",
-        "Review the complete commit and `submission/RULES.md` for assumptions, limitations and sources.",
+        "Review the experiment's `submission/RULES.md` for assumptions, limitations and sources.",
         "", "## Public development evidence", "",
         "| Tier | Mean fixed TM-score | Valid on both sides | Wins / ties / losses | Median runtime |",
         "| --- | --- | --- | --- | --- |",
         f"| {tier} · {n} | {review['base_score']:.6f} → {review['candidate_score']:.6f} | 100% | "
         f"{counts[0]} / {counts[1]} / {counts[2]} | {review['base_median_runtime_sec']:.3f}s → "
         f"{review['candidate_median_runtime_sec']:.3f}s |", "",
-        f"`python3 tools/compare.py --base {base} --candidate {candidate} --tier {tier} --out build/recheck`",
-        "", "The host compared the two commits above. Check the proposed merge separately in Actions.",
-        "Review the rule explanations, attribution, licensing and regressions before merging.",
-        "Revert this change if it introduces regressions.",
+        "The host reviewed the local candidate bundle. Actions independently checks the archived program "
+        "against the frozen round baseline. Only a separate promotion PR can update the official predictor.",
+        "Review the rule explanations, attribution, licensing and regressions before archival.",
     ]
     if "parents" in review:
         parents, start = review["parents"], review["start_commit"]
@@ -214,12 +213,41 @@ def publish(repo: Path, review: dict, *, bundle: Path, agent: str,
             temp = Path(directory)
             _verify_bundle(repo, bundle, temp, review)
             return _submit(client or GitHub(), temp, review, upstream, agent, references)
-    except (KeyError, TypeError, ValueError, AttributeError):
+    except (KeyError, TypeError, ValueError, AttributeError, subprocess.SubprocessError):
         raise PublishError("Invalid host review or unexpected GitHub response.") from None
 
 
+def archive_identity(client, repo, head, review):
+    """Recover the first ID from a pinned commit, not the mutable PR body."""
+    if not re.fullmatch("[0-9a-f]{40}", head):
+        raise ValueError("Invalid experiment commit")
+    commit = client.api(f"repos/{repo}/git/commits/{head}")
+    match = re.fullmatch(r"Archive experiment ([0-9]{8}-[0-9a-f]{8}) for round ([0-9]{6})\n\n"
+                         r"Reviewed candidate ([0-9a-f]{40})\nPatch SHA-256 ([0-9a-f]{64})\n?",
+                         commit["message"])
+    if (commit["sha"] != head or [p["sha"] for p in commit["parents"]] != [review["base_commit"]]
+            or not match or match[3] != review["candidate_commit"] or match[4] != review["patch_sha256"]):
+        raise ValueError("Unexpected experiment commit")
+    rounds.experiment_path(match[1])
+    return match[1], match[2]
+
+
+def archive_line(repo, head, identifier, number):
+    path = rounds.experiment_path(identifier)
+    return (f"Archive [experiment {identifier}](https://github.com/{repo}/tree/{head}/{path}) "
+            f"for round {number}. Official predictor unchanged.")
+
+
 def _submit(client, temp, review, upstream, agent, references=None):
+    from tools import submit
+
     base, candidate = review["base_commit"], review["candidate_commit"]
+    try:
+        number, frozen = rounds.current(temp, base)
+    except ValueError as exc:
+        raise PublishError("Automatic submission needs an open round on the current dev.") from exc
+    # The stable branch key keeps trial links, retry discovery and local
+    # measurement receipts tied to the candidate. Only the archive is pushed.
     branch = "harbor/" + candidate
     pulls = f"repos/{upstream}/pulls"
 
@@ -245,11 +273,25 @@ def _submit(client, temp, review, upstream, agent, references=None):
     prior = history()
     head_repo = _head_repo(client, upstream, login, create=not prior)
     tip = _tip(client, head_repo, branch, missing=True)
-    if tip is None and not prior:
+    if tip is None:
+        if prior:
+            raise PublishError("The topic branch disappeared. Refusing to overwrite it.")
+        identifier = submit.new_identifier()
+    else:
+        try:
+            identifier, previous_round = archive_identity(client, head_repo, tip, review)
+        except (ValueError, KeyError, TypeError, PublishError):
+            raise PublishError("The topic branch changed. Refusing to overwrite it.") from None
+        if previous_round != number:
+            raise PublishError("This branch belongs to another round.")
+    archive = submit.from_review(temp, review, identifier, number, frozen)
+    title = f"Round {number} · {identifier} · {title}"
+    body = archive_line(head_repo, archive, identifier, number) + "\n\n" + body
+    if tip is None:
         check_dev()
-        client.push(temp, head_repo, branch, candidate)
+        client.push(temp, head_repo, branch, archive)
         tip = _tip(client, head_repo, branch)
-    if tip != candidate:
+    if tip != archive:
         raise PublishError("The topic branch changed or disappeared. Refusing to overwrite it.")
     check_dev()
     if not prior:
@@ -259,12 +301,12 @@ def _submit(client, temp, review, upstream, agent, references=None):
         "base": dev_branch.TARGET, "head": branch if head_repo == upstream else head,
         "title": title, "body": body, "maintainer_can_modify": False,
     })
-    number = pr["number"]
-    if (pr["state"] != "open" or type(number) is not int or number < 1
+    pr_number = pr["number"]
+    if (pr["state"] != "open" or type(pr_number) is not int or pr_number < 1
             or pr["base"]["repo"]["full_name"].lower() != upstream.lower()
             or pr["base"]["ref"] != dev_branch.TARGET or pr["base"]["sha"] != base
             or pr["head"]["repo"]["full_name"].lower() != head_repo.lower()
-            or pr["head"]["ref"] != branch or pr["head"]["sha"] != candidate):
+            or pr["head"]["ref"] != branch or pr["head"]["sha"] != archive):
         raise PublishError("Closed or mismatched PR. Inspect the branch and PR before retrying.")
     if references is not None:
         if (pr["user"]["login"].lower() != login.lower()
@@ -272,7 +314,8 @@ def _submit(client, temp, review, upstream, agent, references=None):
             raise PublishError("PR references differ. Inspect the existing PR before retrying.")
     if prior and "harbor" in review:
         trial_links.associate(client, upstream, pr, login, review)
-    return {"url": f"https://github.com/{upstream}/pull/{number}", "number": number,
+    return {"url": f"https://github.com/{upstream}/pull/{pr_number}", "number": pr_number,
             "head_repo": head_repo, "branch": branch, "base_branch": dev_branch.TARGET,
-            "base": base, "candidate": candidate,
+            "base": base, "candidate": candidate, "experiment_commit": archive,
+            "experiment": identifier, "round": number,
             "created": not prior}

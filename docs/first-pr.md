@@ -4,8 +4,8 @@
 
 Start with one reproducible predictor commit. Try your own idea, run a
 comparison, then decide whether to share it. A useful loss can go straight
-to the [experiment archive](experiment-archive.md). A predictor PR proposes
-a promotion to `dev`. You can also ask your [current agent](improve.md#current-session-shortcut)
+to the [experiment archive](experiment-archive.md). A [round submission](rounds.md)
+adds a standalone experiment to `dev`. You can also ask your [current agent](improve.md#current-session-shortcut)
 to run a local Harbor experiment or [review existing evidence](browser.md)
 without installing tools.
 
@@ -103,43 +103,20 @@ Follow [confirmation and owner import](experiment-archive.md#fork-handoff-and-di
 A tag keeps the candidate available without merging. A tied, negative or
 unmeasured result can still help the next researcher.
 
-You can open a PR with the Quick result and leave Full pending. Refresh the
-official baseline first. If it has moved, prepare the candidate on current
-`dev`. To preview the Full comparison locally, run the last two commands.
+For a round PR, keep the working files on your research branch and run
 
 ```sh
 git fetch upstream dev
-git diff --stat upstream/dev...HEAD
-make compare BASE=upstream/dev CANDIDATE=HEAD TIER=full OUT=build/candidate-full
-cat build/candidate-full/comparison.md
+bin/hack-af submit --base upstream/dev --method "Describe the change" --source "Credit the source and version"
 ```
 
-With permission to publish, push your topic branch with
-`git push -u origin HEAD` and open a PR to **`zhoubay/hack-af:dev`**. Fill out the
-[template](../.github/pull_request_template.md). Keep raw logs, credentials,
-private data, ZIPs and build outputs out of Git.
+Review the printed commit and follow the [publication steps](rounds.md#submit-from-your-working-tree).
+Use the generated experiment branch for the PR. It contains the full snapshot
+in its own directory, leaving the official predictor unchanged.
+Tests are optional. The preview includes your new or edited
+`tests/test_predictor_*.py` files. Add `--no-tests` to keep them local.
 
-The **Public paired evaluation** checks the proposed merge against its exact
-base. Any change inside `submission/`, including `RULES.md`, triggers the
-full gate. Changes outside an unchanged submission take the maintenance
-path.
-
-In the PR commit's **Checks**, look for **Full 1000**. The arrows show
-the base and proposed merge in that order, for both mean fixed TM-score
-and valid predictions. The signed change is candidate minus base. The
-last field identifies the tested `dev` commit. A completed evaluation
-shows scores even on failure. Cancelled or stale runs, manual comparisons
-and maintenance checks do not publish a score. Open **Public paired
-evaluation** for the decision, the scores for 12, 100 and 1,000 cases and
-the run link.
-
-Both sides need **1,000/1,000 valid predictions**. Only the unrounded Full
-means decide the score check. A gain passes and a loss blocks merging.
-For an exact tie, the [owner must confirm this measurement](branch-policy.md#confirm-a-tie)
-with the displayed `/confirm-tie` command in a new PR comment and select
-**Re-run failed jobs**. Refresh and retest whenever the PR head or `dev`
-changes. If a new measurement ties again, it needs its own confirmation.
-
-Maintainers review the evidence and sources. Once merged, fetch
-`upstream/dev` for the shared version. The [development board](../records/README.md)
-uses separately reviewed receipts. Blind contest entry is separate.
+In **Checks → Public paired evaluation**, verify both sides produced 1,000 valid
+predictions. A gain, tie or loss can be archived after review. Only a separate
+[maintainer promotion](rounds.md#select-a-promotion) with a fresh gain against
+current `dev` can update the official predictor. Blind evaluation is separate.

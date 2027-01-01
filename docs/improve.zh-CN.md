@@ -105,7 +105,7 @@ bin/hack-af contribute start --budget 30m
 
 `contribute` 和 `improve` 的新实验默认用 Full，按 ID 顺序比较全部 1,000 条公开开发样本，种子为 42。容器反馈、独立验证器和宿主机复测使用同一档位。若只需诊断前 12 条，可在规划和启动时都加 `--tier quick`。底层 `improve` 也支持用 `--tier extended` 诊断前 100 条。
 
-上方命令只保留本地结果。授权自动提 PR 时，规划与启动都加 `--auto-pr`，执行 GitHub 预检。此选项只接受 Full。**验证通过后就可能发出真实 PR。** 第 5 步说明了投稿条件和披露范围。需要先人工审阅时不要启用此选项，运行后再按第 4、5 步操作。
+上方命令只保留本地结果。授权自动提 PR 时，规划与启动都加 `--auto-pr`。两步都会先检查固定的 `dev` 提交是否有开放且有效的轮次，再执行 GitHub 预检。此选项只接受 Full。**验证通过后就可能发出真实 PR。** 第 5 步说明了投稿条件和披露范围。需要先人工审阅时不要启用此选项，运行后再按第 4、5 步操作。
 
 用返回的 `run` 编号替换下文中的 `RUN`。客户端中断后可通过 `bin/hack-af contribute list` 找回运行，用 `bin/hack-af contribute status RUN` 核对原定预算、档位和投稿设置。在 `ready` 状态下，Agent 用 `bin/hack-af contribute task RUN` 读取任务，将容器命令通过标准输入传给 `bin/hack-af contribute exec RUN`。完成后执行 `bin/hack-af contribute finish RUN`，再轮询状态。该命令已包含第 3 步的打包与关闭操作。对已确认的 PR，用 `bin/hack-af contribute status RUN --online` 查询检查结果。若投稿状态不明，先核对 GitHub。查看下文提到的产物时，按实际编号设置 `trial=build/contributions/RUN/trial`。
 
@@ -188,8 +188,12 @@ hack-af import-trial --branch "$branch" --local-dir "${local_trial:?Recheck a lo
 
 要让一次自主试验在满足条件后直接投稿，也可以在第 3 步 Terminus 2 的命令中加 `--auto-pr`。
 
-自动 PR 必须在宿主机上对全部 **1,000 条**开发样本重新评分。基线和候选都要全部有效，候选的平均固定残基 TM-score 必须严格高于当前 `dev`。12 条和 100 条结果、归档分数、静态检查或持平结果均不能达标。
+自动投稿前必须有[开放的投稿轮次](rounds.md#中文)。程序会在启动付费实验前检查。上文的 `--rounds` 只控制本地连续试验次数，不会为社区开轮。
+
+自动 PR 必须在宿主机上对全部 **1,000 条**开发样本重新评分。基线和候选都要全部有效，候选的平均固定残基 TM-score 必须严格高于当前 `dev`。12 条和 100 条结果、归档分数、静态检查或持平结果均不能达标。手动投稿仍可收录全部有效的平分或退步实验。
+
+自动投稿从复核过的候选包取出完整预测器和配套规则，存入 `records/experiments/实验编号/`。作者自测可选，只收集新增的 `tests/test_predictor_*.py`。启用 `--auto-pr` 时，工具在计算候选提交和补丁摘要之前排除工程测试，让审核者能从归档复原两者。工程测试留在本地导出中，公共测试不随实验复制。打包不读取工作区里的新改动。分支名 `harbor/<candidate_commit>` 仍标识实际跑分的候选。推送的是独立归档提交，查询线上检查时使用 `run.json` 内 `pull_request.experiment_commit`。回执还记录轮次和实验编号，重试时沿用首次编号并逐一核对归档内容。
 
 PR 会披露来源、Job 和 Trial 编号及摘要。仅本地运行不附 Hub 链接。同一候选的另一次合格实验可能在原 PR 下追加关联评论。命令核对补丁、父提交、上游 `dev` 和投稿分支。`dev` 已更新时重新发起实验。投稿器查询该候选分支在所有目标分支上的全部状态。只有历史中存在唯一一个完全匹配且仍投向 `dev` 的开放 PR 才会复用。已改投、已关闭、有多条历史或分支被人工同步时，先核对历史，不要覆盖原分支。遇到网络中断请先检查远端分支和 PR。若在推送后 `dev` 更新，远端可能已留下分支或 PR。
 
-如果 `submission/` 内容改变，GitHub Actions 会对拟合并版本再次执行完整的 1,000 条成对比较。合并由维护者决定。只有本仓库的 `dev` 可以通过[发布 PR](branch-policy.md)合入 `main`。练习数据来自 AFDB，公开增量不能说明盲测表现。该工作流与现有 Harbor Hub 练习版本、私有测试集和正式榜相互独立。
+GitHub Actions 会独立核对投稿和本轮固定起点的完整成绩。实验收录后官方版保持不变。只有另开的晋级 PR 经审核、与最新 `dev` 复测仍严格涨分并合并后，才会更新官方预测器。只有本仓库的 `dev` 可以通过[发布 PR](branch-policy.md)合入 `main`。练习数据来自 AFDB，公开增量不能说明盲测表现。该工作流与现有 Harbor Hub 练习版本、私有测试集和正式榜相互独立。

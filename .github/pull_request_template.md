@@ -23,6 +23,11 @@ AI assistance (tool, known version, role, and decisions reviewed by a human)
 
 ## Evidence
 
+Round submissions may omit author tests. Mention any tests included with the
+experiment. For a promotion, link the archived experiment and verify its
+authors and sources. Use a separate maintenance PR to adopt a test or update
+shared provenance.
+
 Give a test command, known failure modes, expected runtime impact and rollback.
 Link the development run and identify its tested merge. Leave results pending
 until the comparison completes. Mark inapplicable rows as such.

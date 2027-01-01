@@ -18,22 +18,18 @@ Freeze official milestones from `main`.
 
 ## Promote an experiment
 
-An experiment can be archived with any outcome. You can open a predictor
-PR with a Quick result. In **Checks → Public paired evaluation**, review
-the first 12, first 100 and all 1,000 public development cases from the
-same run. Only the automatic Full result can pass the required score check.
-Both sides must produce **1,000/1,000 valid predictions**.
+Use the [round guide](rounds.md) for opening, submission and manual selection.
+Both sides of every measured PR must have 1,000/1,000 valid public predictions.
 
-| Proposed merge vs. current `dev`, by unrounded mean fixed-residue TM-score | Score check |
-| --- | --- |
-| Higher | Passes |
-| Exactly equal | Blocked until the [owner confirms this result](#confirm-a-tie) |
-| Lower | Fails, even if the first 12 or 100 improved |
+| PR into `dev` | Required comparison | Passing score |
+| --- | --- | --- |
+| One new experiment directory | Frozen official version vs. archived program | Any fully valid result |
+| Selected `submission/` and its promotion record | Latest `dev` vs. exact proposed merge | Strictly higher unrounded mean fixed TM-score |
+| Round opening or engineering | Static checks and isolated tests | No prediction run |
 
-Manual comparisons and author-reported scores are advisory. Merging stays
-blocked while the check is queued or running, and for failed, missing,
-invalid or stale results. A maintainer must review the PR even after the
-score check passes. No check automatically merges a PR.
+Manual comparisons and author-reported scores are advisory. A maintainer
+reviews every merge. The required check rejects incomplete measurements,
+stale PRs and mixed submissions. It never merges a PR.
 
 The read-only [comparison workflow](../.github/workflows/compare.yml)
 checks the latest `dev`, PR head and test merge before and after evaluation.
@@ -50,31 +46,18 @@ with the NumPy runner built from the base. The required comparison fails
 if these tests fail or the prerequisite is skipped. Manual evaluations
 remain advisory and use only the trusted comparison path.
 
-Git tree identity determines whether the PR changes the predictor. Any
-change inside `submission/`, including data, file modes and `RULES.md`,
-requires the full comparison because the program can read those files.
-An unchanged tree takes the maintenance path. After the isolated tests,
-the trusted job performs static review and skips the full evaluation and
-the old base's unit tests. This lets a maintenance PR repair broken base tests.
+Git tree identity includes all program-readable files, file modes and
+`RULES.md`. After a branch update, only an experiment with [matching trusted
+evidence](rounds.md#review-the-score) can reuse a measurement. A promotion
+must restore exactly the selected `submission/` from the current round and run again.
+It preserves the latest shared tests, rules and provenance. Test adoption
+and changes to shared credits require separate review in a maintenance PR.
+Engineering changes still skip the old base's unit tests so a PR can repair them.
 
 ### Confirm a tie
 
-1. Review the Full result and the tested `dev`, PR head and merge commits in
-   **Public paired evaluation**. Equal rounded scores alone do not qualify.
-2. To accept this exact tie, the repository owner `@zhoubay` must copy the
-   entire `/confirm-tie` command from the check summary into a **new comment
-   on that PR**. Post it alone from the owner's personal account. Edits,
-   bot comments and other contributors' comments cannot confirm the result.
-3. In that Actions run, select **Re-run failed jobs**. This rechecks the
-   decision against the live revisions without repeating the successful
-   measurement. Check the summary for the confirmer and measured revision.
-
-Re-running the measurement, including **Re-run all jobs**, requires a new
-confirmation if it ties again. If the PR head or `dev` changes, update the PR
-against current `dev` and wait for a new comparison. Neither an old result nor
-its confirmation carries forward. Automatic PR publication and
-[Full score registration](../records/README.md#register-a-full-promotion)
-still require a strict gain.
+The former `/confirm-tie` procedure has no effect on round decisions.
+Ties are eligible for archival and cannot promote the official predictor.
 
 ### Protect the evaluator
 
@@ -82,8 +65,8 @@ Keep workflow and evaluator changes separate from predictor changes. The indepen
 [integrity workflow](../.github/workflows/promotion-integrity.yml) uses
 [pull_request_target](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#pull_request_target)
 on the trusted default branch. It reads GitHub metadata, verifies the
-test merge and compares Git entries for `submission/`, `.github/workflows/`,
-`tools/`, `benchmark/`, `benchmark.sha256` and `Makefile`.
+test merge and compares Git entries for `submission/`, `records/experiments/`,
+`records/rounds/`, `.github/workflows/`, `tools/`, `benchmark/`, `benchmark.sha256` and `Makefile`.
 Its only write is the `Trusted promotion workflow` commit status on the PR head.
 Never add a checkout, artifact download, cache or candidate execution to this job.
 The separate comparison workflow remains on `pull_request` with read permissions.

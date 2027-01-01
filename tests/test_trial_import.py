@@ -174,6 +174,7 @@ class ImportFlowTests(unittest.TestCase):
         self.assertFalse((self.out / "review/review.json").exists())
 
     def test_auto_pr_requires_new_independent_review(self):
+        self.enterContext(patch.object(improve.rounds, "current"))
         with patch.object(hub_trial, "import_trial", self.retrieve), \
                 patch.object(improve_publish, "GitHub"), patch.object(improve_publish, "publish") as publish, \
                 patch.object(improve_review, "review") as review:

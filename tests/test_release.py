@@ -158,7 +158,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_comparison_keeps_pr_separate_from_trusted_tools(self):
         source, steps, checkouts = self.check_workflow(
-            workflow("compare.yml").split("\n  gate:")[0], ["contents: read", "pull-requests: read"],
+            workflow("compare.yml").split("\n  gate:")[0], ["contents: read", "pull-requests: read", "actions: read"],
             ["trusted/build/pr/comparison.json", "trusted/build/pr/comparison.md"], 2)
         self.assertRegex(source, r"(?m)^ *BASE: +\$\{\{ *github\.event\.pull_request\.base\.sha"
                                  r" *\|\| *github\.sha *\}\} *$")
@@ -204,11 +204,12 @@ class ReleaseTests(unittest.TestCase):
         before, decision, after = gate.split("run: *verify_live")
         self.assertIn(action, before)
         self.assertIn("id: live", before)
-        self.assertIn("if: env.MODE == 'promotion'", decision)
+        self.assertIn("if: env.MODE == 'promotion' || env.MODE == 'experiment'", decision)
         self.assertIn("MEASUREMENT: ${{ needs.compare.outputs.measurement }}", decision)
         self.assertIn("run: python3 -IB tools/pr_gate.py", decision)
         self.assertIn("id: current", decision)
-        self.assertIn("!cancelled() && steps.live.outcome == 'success' && env.MODE == 'promotion'", decision)
+        self.assertIn("!cancelled() && steps.live.outcome == 'success' && "
+                      "(env.MODE == 'promotion' || env.MODE == 'experiment')", decision)
         self.assertIn("steps.current.outcome == 'failure'", after)
         self.assertIn("steps.current.outcome == 'success' && needs.compare.outputs.score || ''", gate)
 
@@ -223,6 +224,9 @@ class ReleaseTests(unittest.TestCase):
         self.assertNotIn("${{", script)
         for change, allowed, note in [
             ({}, True, ""),
+            (dict(MODE="experiment"), True, ""),
+            (dict(MODE="experiment", MEASUREMENT=""), False, "Missing"),
+            (dict(MODE="experiment", SCORE=""), False, "Missing"),
             (dict(MODE="maintenance", MEASUREMENT="", SCORE=""), True, "Unchanged submission"),
             (dict(MODE="manual"), False, "Missing"),
             (dict(MODE=""), False, "Missing"),

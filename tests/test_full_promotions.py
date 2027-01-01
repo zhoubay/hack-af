@@ -90,6 +90,20 @@ class FullPromotionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "symlink"):
             history.build(t.repo, extra_receipts=root)
 
+    def test_leaderboard_preserves_archive_credit_separately_from_the_promotion_identity(self):
+        t = self.project
+        oid, data = self.merge(83)
+        self.record(oid, data, 83)
+        t.save("Register reviewed promotion")
+        integrated = history.build(t.repo)
+        version, = [v for v in integrated["versions"] if v["commit"] == oid]
+        version["experiment_prs"] = [81]
+        board = leaderboard.build(integrated)
+        self.assertEqual(board["promotions"][0]["prs"], [83])
+        self.assertEqual(board["promotions"][0]["experiment_prs"], [81])
+        self.assertIn("#83 · experiment #81", leaderboard.markdown(board, str))
+        self.assertNotIn("experiment_prs", integrated["promotions"][0])
+
     def test_backfill_two_panels_and_rebuild_from_committed_results(self):
         t = self.project
         first, a = self.merge()

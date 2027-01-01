@@ -51,7 +51,19 @@ Use a new output directory each time. The first command prepares the local
 task without starting Harbor. A bare number selects the current open head.
 The pinned form stops when the head changes. The second command only reads
 local Git objects. Use `--base upstream/dev` for that command in a fork.
+
+For a round PR, the live brief flags a complete archive as `experiment_snapshot`.
+Shared paths refer to snapshot contents, so identical paths alone do not
+establish a conflict. Selection and combination review read the validated
+nested program. Use a single experiment head or its individual merge, never
+a range containing several archives.
 An already fetched historical pair remains reviewable after the PRs close.
+For a synced branch, select a dev revision that includes the sync's official
+parent. The tool uses the latest official first-parent commit included in
+the source. A supplied diff base cannot reassign a different
+experiment to that branch. Local comparisons also identify experiments by the
+branch's own changes. For a direct edit, the requested dev remains the baseline
+even if it has since collected other experiments.
 Windows users with local objects can run `.\bin\hack-af.cmd combination-review`
 in PowerShell. Task preparation and trials require Linux amd64.
 
@@ -102,25 +114,24 @@ Add `--combined FULL_SHA` to identify a separately authored C. Repeat
 `--comparison path/to/comparison.json` for any available A, B and C reports.
 Local objects must include each measured commit, including temporary GitHub
 merge commits. Reports must share the same dev revision, panel, settings and
-per-case baseline. The table also counts matching candidate scores and
+per-case baseline. For a local experiment report, `comparison_base` pins
+the requested dev while `sources.base.commit` pins the frozen scoring baseline.
+The table also counts matching candidate scores and
 different validity statuses. Empty entries mean unmeasured. The tool runs
 no prediction and cannot authorize a promotion. Use `--json` for automation.
 
 ## Decide what to merge
 
-When A lands first, refresh B and measure only the remaining change against
-the new dev. If C incorporates both open proposals, reviewers can evaluate C
-directly. Do not require A and B to land first. For ties between overlapping
-proposals, review behavior, clarity, cost and tests. Keep the evidence for
-both. Once one lands, an exact tie against dev requires
-[owner confirmation](branch-policy.md#confirm-a-tie) of that new comparison.
+A and B can be [archived in the same round](rounds.md), in either order.
+If C combines them, submit C independently, credit both sources and measure
+it against the same baseline. Never add gains against the same base.
 
-The owner reviews one final merge at a time. Require a current Full check
-and a white-box review. Both sides must be fully valid, with a higher mean
-fixed TM-score or a confirmed tie. Recheck any moved base or head. Integrate through
-`dev`. [Register the receipt](../records/README.md#record-an-integrated-version)
-separately after integration. Never add two gains against the same base.
-The organizer handles blind evaluation separately.
+The maintainer selects the highest qualifying strict gain. Review behavior,
+clarity, cost and any regression tests. The promotion must match the archived
+`submission/` and improve on live `dev` in a fresh Full run. Preserve the
+latest shared tests and source records. Review additions separately. Recheck any
+moved base or head. [Register the receipt](../records/README.md#record-an-integrated-version)
+after integration. The organizer handles blind evaluation separately.
 
 ## Review credit
 
@@ -164,6 +175,10 @@ reviewed evidence and verify author identities and consent.
   base with dev. For an integrated PR this is determined against the first
   parent of the actual merge commit. The tool requires the current GitHub
   head to match. If it moved, use an authorized archived version or re-review.
+  A PR adding one validated round experiment with a changed `submission/`
+  tree can be a target or source. Author tests alone do not qualify.
+  For a merged archive the entire experiment directory must match the PR head.
+  Quick adoption still requires an integrated change to the official predictor.
 - Roles are `idea`, `implementation`, `integration`, `replication` and
   `counterexample`. Describe a direct use with `uses`, `rewrites`, `replicates`,
   `improves`, `challenges`, `compares` or `replaces`. Omit read-only context. Supply
@@ -242,15 +257,21 @@ final PR tip and actual two-parent integration on dev.
 ```
 
 The source reason describes the original method. The target reason describes
-the PR author's implementation. Only `uses`, `rewrites` and `improves` qualify
+the implementation. Only `uses`, `rewrites` and `improves` qualify
 as adoption. Cite one Quick ID per exact candidate. Matching PR and archive
 aliases collapse into that source. Resolve conflicting identities or uses
 before approval. Staging checks the latest consent and requires the original
 Git objects when no patch was retained. The reviewed decision pins the
 source evidence and integration independently of the score.
 
+For a round promotion, keep the final PR as the review target. Registration
+traces the copied program back to the exact experiment merge and credits
+the promotion PR author for integration. The public board names the original
+experiment PR author when verified, otherwise it links to the experiment.
+The Quick baseline must precede that experiment on the official branch.
+
 Only a [registered Full promotion](../records/README.md#register-a-full-promotion)
-shows both roles on its existing row. This never creates Git co-authors,
+shows the roles on its existing row. This never creates Git co-authors,
 adds scores or changes the promotion rule. Anyone can [request a correction](https://github.com/zhoubay/hack-af/issues/new?template=attribution.md)
 with the Quick ID, PR and supporting evidence. Keep the reason in the
 correction PR, update affected decisions and pins, then rebuild history.
@@ -264,8 +285,10 @@ Do not rerun evaluation or edit historical score receipts.
 Full 评测摘要也会检索已审核的快评记录。相同分数、同一函数或相近改动都只供复核。
 维护者核对原作者、请求、基线、候选提交、官方回执和公开署名授权，检查最终合入代码，
 按[示例](#quick-attribution)记录采用关系。快评作者无需另开 PR 或重复归档。
-实际登记的 Full 成绩只记一次，分别展示方法来源和实现贡献者。任何人均可凭原始编号、
+实际登记的 Full 成绩只记一次。轮次晋级时，审核仍绑定最终 PR，榜单分别展示方法来源、
+原实验实现者和晋级提交者。无法核实原实验 PR 作者时，展示实验链接。任何人均可凭原始编号、
 后续 PR 和代码证据[申请纠错](https://github.com/zhoubay/hack-af/issues/new?template=attribution.md)。
+作为方法来源的快评，其基线须早于原实验在 `dev` 上的收录提交。
 
 在完整克隆中先用 `bin/hack-af brief` 区分本地开发分支、已登记的全量基线与最佳纪录。
 离线候选只代表固定快照。运行 `brief --online` 查看开放 PR、作者、版本、共同文件和可用的只读参数。
@@ -276,6 +299,8 @@ Full 评测摘要也会检索已审核的快评记录。相同分数、同一函
 [上方示例](#inspect-without-applying)用 `--reference-pr 编号@完整提交号` 固定两份开放 PR，
 只读查看，不把任一份覆盖到工作区。与归档参数合计最多八个不同来源。只给编号会选择当时的最新版本。
 在当前 Agent 会话中，规划和启动都要传相同的固定版本。不能把普通 PR 号填进归档的父记录。
+轮次投稿在实时简报里标为 `experiment_snapshot`。列出的路径属于完整快照，同名不代表冲突。
+固定引用和组合审查读取归档里的程序。请分别提供单份实验的头提交或单次合入提交。
 
 执行 `combination-review` 后，先看双方改了什么、文本是否冲突，再找能区分行为的输入。
 #8 和 #28 的 Python 文本可以合并，说明文件却有冲突。跟踪 `rank()` 中的 `radius2` 就会发现，

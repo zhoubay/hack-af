@@ -224,7 +224,7 @@ class ExperimentTests(unittest.TestCase):
     def test_pinned_cards_and_matching_baselines(self):
         studies = {}
         for name in research.REVIEWED:
-            path = research.ROOT / "records/experiments" / name
+            path = research._study_path(name)
             commits = {run["base"] for run in json.loads(path.read_text())["runs"]}
             study = research._study(path, commits)
             self.assertFalse(study["ranked"])
@@ -236,6 +236,25 @@ class ExperimentTests(unittest.TestCase):
         self.assertIn("actions-owner-summary", {run["source"] for run in studies[2]["runs"]})
         hundred = {run["source"]: run["delta"] for run in studies[8]["runs"] if run["count"] == 100}
         self.assertEqual(hundred, {"actions": -0.000976, "local-no-avx512-avx2": -0.001227})
+
+    def test_additional_studies_use_their_own_pinned_namespace(self):
+        record = json.loads(research._study_path("pr-2.json").read_bytes())
+        record["pr"] = 81
+        commits = [run["base"] for run in record["runs"]]
+        with TemporaryDirectory() as temp, patch.object(research, "ROOT", Path(temp).resolve()), \
+                patch.dict(research.REVIEWED, {}, clear=True):
+            path = research._study_path("pr-81.json")
+            self.assertEqual(path.parent.name, "studies")
+            self.assertEqual(research._study_path("pr-2.json").parent.name, "experiments")
+            path.parent.mkdir(parents=True)
+            path.write_bytes(json.dumps(record).encode())
+            self.assertFalse(research._notes(commits)["experiments"])
+            research.REVIEWED[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+            study, = research._notes(commits)["experiments"]
+            self.assertEqual(study["pr"], 81)
+            path.write_bytes(path.read_bytes() + b" ")
+            with self.assertRaisesRegex(ValueError, "Unreviewed"):
+                research._notes(commits)
 
     def test_changed_or_linked_study_must_be_reviewed(self):
         with TemporaryDirectory() as temp:

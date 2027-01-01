@@ -15,8 +15,12 @@ For feedback before opening a PR, use [Run on Harbor](docs/cloud.md).
 Check availability in #32 and run `bin/hack-af harbor quota`. Preview the
 request with `bin/hack-af harbor plan`. Quick and full each use one slot
 from the same allowance. With authorization and capacity, push to a readable
-topic branch and request a project-funded comparison in #32. GitHub Actions
-still runs the full independent PR check.
+topic branch and request a project-funded comparison in #32.
+
+For the [current round](docs/rounds.md), edit `submission/` locally. Run
+`bin/hack-af submit` and review its separate branch. Each experiment PR
+adds one package. Only the maintainer's separate promotion PR updates
+the shared predictor. Ordinary engineering PRs keep their existing route.
 
 Use an authorized branch or fork. The [milestone guide](docs/milestones.md)
 explains how to freeze a reviewed version for a contest round.
@@ -82,11 +86,9 @@ Keep any `Co-authored-by` trailers with consent. The history builder reads
 commit authors, co-authors and PR references. Git retains the original author
 metadata even when the report omits email addresses.
 
-Parallel ideas can live on separate branches. A rule that works alone can
-interact badly with another rule. Refresh the proposed merge and rerun the
-comparison when the base changes. Review the combined diff and give credit
-to the earlier work. Use a follow-up revert commit to roll back a bad change
-without rewriting shared history.
+Parallel ideas can change the same lines. Review the complete snapshots
+and give credit to earlier work. When combining ideas, submit the combination
+as a separate experiment. Never edit or remove an archived experiment.
 
 ## Keep the predictor inspectable
 
@@ -106,6 +108,13 @@ The [legacy catalog](rules/README.md) is optional. Maintainers review
 white-box eligibility, provenance and evidence after static checks.
 
 ## Test a predictor
+
+Author tests are optional for round submissions. The preview collects only
+new or edited predictor tests. Add `--no-tests` to keep them local. If you
+include tests, the project runs them against your archived program in
+isolation. The shared suite still runs on the proposed merge. Promotions
+keep shared tests and provenance intact. Propose a useful test or a credit
+update in a [separate maintenance PR](docs/rounds.md#review-tests-and-sources-separately).
 
 Keep `make test` offline and independent of NumPy and Docker. For tests
 that import the predictor, use a standalone `tests/test_predictor_*.py`
@@ -129,7 +138,12 @@ Never build an image from an unreviewed contribution or run its tests on the hos
 
 Use a trusted checkout of the evaluator. Compare Git commits with
 `make compare BASE=<base> CANDIDATE=<tip> OUT=build/run-02`. Supply the proposed
-merge commit as the tip to reproduce the integrated change. Each comparison
+merge commit as the tip to reproduce the integrated change. For an experiment,
+use its first parent as the base of a test merge. Both `make review` and
+`make compare` select the nested program and frozen baseline automatically.
+Check the experiment ID before reading the score. Compare one new archive at a time.
+See [migration of old PRs](docs/rounds.md#migrate-a-direct-predictor-pr).
+Each comparison
 records both content digests and commit IDs. Changes to the catalog, tests or
 project documentation can keep the same submission hash. Changing
 `submission/RULES.md` changes the hash even if predictions remain identical.
@@ -150,20 +164,16 @@ Before opening a PR, check [#32 and the sponsored guide](docs/cloud.md#choose-a-
 for full availability. Use `bin/hack-af harbor plan --tier full` to preview a direct
 candidate comparison. It does not require an earlier score or an open PR.
 
-You can open a predictor PR with Quick evidence. **Public paired evaluation**
-compares the live `dev` tip with the proposed merge on all 1,000 public cases.
-Both sides must be entirely valid. A higher unrounded mean fixed TM-score
-passes the score check, an exact tie needs [owner confirmation](docs/branch-policy.md#confirm-a-tie)
-and a loss blocks merging. If either side moves, refresh the branch and rerun.
-The automatic PR publisher still requires a strict gain in a fresh full host
-comparison. An archived measurement, a manual dispatch or a 12/100-case gain
-cannot authorize a merge.
+**Public paired evaluation** measures the experimental program against
+the opening baseline on 1,000 public cases. Both sides must be entirely
+valid. Any score change qualifies for archival after review. The selected
+experiment needs a new Full comparison against current `dev` for promotion.
+It must be strictly better by unrounded mean fixed TM-score.
 
-The check compares the complete `submission/` tree, including files readable
-by the program. For documentation, tests or tools outside this tree, an
-unchanged submission requires static validation and maintenance review.
-Keep evaluator and workflow changes separate from prediction changes.
-For additional advisory evidence, follow these steps.
+All files in `submission/` count, including `RULES.md`. An engineering PR
+outside the predictor and experiment directories skips paired predictions.
+Keep evaluator and workflow changes separate from experiments, rounds and
+promotions. For an additional advisory comparison, follow these steps.
 
 1. Open **Actions → hack-af · Compare public predictions → Run workflow**.
    Select `dev`, enter the open PR number under `pr_number`, then choose

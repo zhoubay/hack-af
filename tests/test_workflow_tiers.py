@@ -160,4 +160,9 @@ class WorkflowTierTests(unittest.TestCase):
         self.assertNotIn("pull_request_target", source)
         self.assertNotIn(": write", source)
         self.assertEqual(source.count("persist-credentials: false"), 3)
-        self.assertIn("env.TIER }}-${{ env.MERGE_SHA }}", source)
+        self.assertIn("steps.reuse.outputs.artifact || format('hack-af-public-pr-{0}-{1}-{2}-{3}-{4}-{5}', "
+                      "env.PR_NUMBER, env.MODE, env.TIER, env.MERGE_SHA, github.run_id, github.run_attempt)", source)
+        self.assertIn('git -C ../proposed diff --quiet "$BASE" "$MERGE_SHA" -- records/experiments', source)
+        self.assertIn("pull_request/experiment|pull_request/promotion)", source)
+        self.assertIn("if: env.MODE == 'experiment'", source)
+        self.assertIn('python3 -IB tools/round_scores.py >> "$GITHUB_OUTPUT"', source)

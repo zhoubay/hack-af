@@ -43,8 +43,7 @@ def _prepare(repo, client, line, pr, comments, records, ledger):
     require(pr["merged"] is True and pr["state"] == "closed" and open_credit.integration_author(pr["user"])
             and owner["login"].lower() == PROJECT.split("/")[0] and owner["type"] == "User"
             and merge in line and line.index(merge) > 0 and _oid(head), "Expected an integrated PR")
-    prior = line[:line.index(merge)]
-    base = prior[-1]
+    base = line[line.index(merge) - 1]
     tree = _git(repo, "rev-parse", merge + "^{tree}").decode().strip()
     reviewed_pr = dict(pr, base=dict(pr["base"], sha=base), attribution_tree=tree,
                        attribution_patch=gate.integration_patch(repo, base, merge))
@@ -58,6 +57,7 @@ def _prepare(repo, client, line, pr, comments, records, ledger):
     earlier = [c for c in comments if c["created_at"] < pr["merged_at"]]
     # Future experiments, even identical rewrites on a later dev, cannot
     # retroactively create unresolved matches for the reviewed version.
+    prior = line[:line.index(open_credit.implementation_commit(repo, merge))]
     records = [r for r in records if r["created_at"] < pr["merged_at"] and r["base_commit"] in prior]
     records = gate.identify_own(client, reviewed_pr, records)
     matches = attribution_review.matches(repo, base, merge, records)
@@ -96,11 +96,12 @@ def _prepare(repo, client, line, pr, comments, records, ledger):
             proof[qid]["method"] = adopted[qid]["method"]
     fork, = _git(repo, "merge-base", "--all", base, head).decode().split()
     ref = dict(pr=n, base=fork, head=head, merge=merge)
-    target = open_credit._identity(repo, client, ref, line)
+    submitted = max(s["source"]["created_at"] for s in sources)
+    target = open_credit._identity(repo, client, ref, line, submitted=submitted)
     review = dict(owner_id=owner["id"], base=base, tree=tree, comments=proof)
     row = dict(id=max(c["id"] for c in proof.values()), target=target, roles=["implementation"],
                reason=notes.pop(), sources=sources, review=review)
-    open_credit._validate(row, resolved=True)
+    row = open_credit.resolve_adoption(repo, row, line)
     require(len(attempts.encode(row)) <= attempts.LIMIT, "Credit file too large")
     return row, None
 

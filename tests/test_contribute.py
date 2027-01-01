@@ -133,6 +133,7 @@ class PlanTests(unittest.TestCase):
         self.github.assert_not_called()
 
     def test_readiness_and_publication_fail_closed(self):
+        current = self.swap(app.rounds, "current")
         with patch.object(app.supervisor, "start") as start:
             self.check.return_value = 1
             self.assertEqual(app.dispatch(cli("start"))["status"], "blocked")
@@ -145,8 +146,32 @@ class PlanTests(unittest.TestCase):
             self.preflight.return_value = {"status": kind}
             plan = app.prepare(cli("plan", "--auto-pr"))
             self.assertEqual((plan["status"], plan["tier"]), ("planned", "full"))
+        current.assert_called_with(app.ROOT, BASE)
+
+    def test_auto_pr_requires_a_verified_open_round_before_github_or_launch(self):
+        current = self.swap(app.rounds, "current")
+        self.preflight.return_value = {"status": "read_checks_passed"}
+        with patch.object(app.supervisor, "start") as start:
+            for error in (ValueError("No round yet"), ValueError("This round has closed"),
+                          ValueError("Scoring conditions changed"), subprocess.CalledProcessError(1, "git")):
+                current.side_effect = error
+                for action in ("plan", "start"):
+                    plan = app.dispatch(cli(action, "--auto-pr"))
+                    self.assertEqual(plan["status"], "blocked")
+                    self.assertIn(str(error) if isinstance(error, ValueError) else "complete upstream history",
+                                  plan["checks"][-1])
+            self.preflight.assert_not_called()
+            start.assert_not_called()
+        with patch.object(app, "_select", side_effect=AssertionError):
+            plan = app.prepare(cli("plan", "--guided", "--online", "--auto-pr"))
+            self.assertEqual(plan["status"], "blocked")
+            self.assertIn("complete upstream history", plan["reason"])
+        current.reset_mock()
+        self.assertEqual(app.prepare(cli("plan"))["status"], "planned")
+        current.assert_not_called()
 
     def test_submission_avoids_read_only_work_even_for_existing_claim(self):
+        self.swap(app.rounds, "current")
         with self.assertRaisesRegex(ValueError, "Read-only"):
             app.prepare(cli("start", "--task", "T003", "--auto-pr"))
         self.refresh.assert_not_called()
@@ -296,6 +321,7 @@ class PlanTests(unittest.TestCase):
         self.github.assert_not_called()
 
     def test_auto_does_not_replace_the_host_preflight_or_weaken_explicit_goals(self):
+        self.swap(app.rounds, "current")
         with patch.object(app.doctor, "trial_gap", return_value=None):
             plan = app.dispatch(cli("plan", "--level", "auto"))
             self.assertEqual((plan["level"], plan["status"], plan["tier"]), (2, "planned", "full"))
@@ -413,6 +439,19 @@ class RunTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "private run"):
             app.dispatch(cli("status", "f" * 12))
 
+    def test_online_ci_matches_fork_source_when_pr_associations_are_empty(self):
+        pr = dict(number=19, state="open", merged=False, base=dict(ref="dev", repo=dict(full_name=app.PROJECT, id=10)),
+                  head=dict(sha=CANDIDATE, ref="experiment/abc", repo=dict(id=20)))
+        run = dict(head_sha=CANDIDATE, event="pull_request", path=".github/workflows/compare.yml", id=31,
+                   status="completed", conclusion="success", pull_requests=[],
+                   head_branch="experiment/abc", head_repository=dict(id=20))
+        jobs = [run, dict(run, head_sha=BASE), dict(run, head_branch="another"),
+                dict(run, head_repository=dict(id=21)), dict(run, pull_requests=[dict(number=25)])]
+        with patch.object(app.improve_publish, "GitHub") as client:
+            client.return_value.api.side_effect = [pr, {"workflow_runs": jobs}]
+            self.assertEqual(app.ci(19, CANDIDATE)["checks"], [
+                dict(id=31, status="completed", conclusion="success")])
+
     def test_status_returns_unconfirmed_without_resubmitting_and_handles_changed_pr(self):
         self.start(auto=True)
         trial = self.directory / "trial"
@@ -436,6 +475,17 @@ class RunTests(unittest.TestCase):
             moved = app.dispatch(cli("status", self.run_id, "--online"))
             self.assertEqual(moved["github"], {"status": "pr_changed"})
             client.return_value.api.assert_called_once_with("repos/zhoubay/hack-af/pulls/19")
+            row["pull_request"].update(experiment_commit="e" * 40, round="000001", experiment="20261231-11223344")
+            (trial / "run.json").write_text(json.dumps(data))
+            with patch.object(app, "ci", return_value={"checks": []}) as check:
+                status = app.dispatch(cli("status", self.run_id, "--online"))
+                self.assertEqual(status["experiment"], "20261231-11223344")
+                self.assertEqual(status["round"], "000001")
+            check.assert_called_once_with(19, "e" * 40)
+            with patch.dict(row["pull_request"], experiment_commit=CANDIDATE):
+                (trial / "run.json").write_text(json.dumps(data))
+                with self.assertRaisesRegex(ValueError, "Invalid experiment receipt"):
+                    app.dispatch(cli("status", self.run_id))
             row["research_task"] = "T003"
             (trial / "run.json").write_text(json.dumps(data))
             with self.assertRaisesRegex(ValueError, "does not match"):

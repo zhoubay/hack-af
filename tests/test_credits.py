@@ -138,6 +138,43 @@ class RelayTests(unittest.TestCase):
         self.assertEqual(len(result["contributors"]), 4)
         self.assertIn("context", {r["kind"] for w in result["works"] for r in w["references"]})
 
+    def test_round_archive_pins_both_the_measured_candidate_and_the_pr_head(self):
+        verify = self.enterContext(patch.object(pr_credit, "_verify_archive"))
+        head = "d" * 40
+        repo = "Carol/hack-af"
+        self.pr["head"].update(sha=head, repo=dict(full_name=repo))
+        line = pr_credit.improve_publish.archive_line(repo, head, "20261231-abcdaaaa", "000001")
+        self.pr["body"] = line + "\n\n" + self.pr["body"]
+        commit = dict(sha=head, parents=[dict(sha=self.base)],
+                      message="Archive experiment 20261231-abcdaaaa for round 000001\n\n"
+                              f"Reviewed candidate {self.bound['candidate_commit']}\n"
+                              f"Patch SHA-256 {self.bound['patch_sha256']}")
+        api = self.api
+        self.api = lambda path: commit if path == f"repos/{repo}/git/commits/{head}" else api(path)
+        first = self.stage()
+        self.pr["body"] = "Attribution: independent\r\n\r\n" + self.pr["body"]
+        self.assertEqual(self.stage()["sha256"], first["sha256"])
+        with patch.dict(self.pr, body=line + "\n" + self.pr["body"]), self.assertRaisesRegex(ValueError, "single"):
+            self.stage()
+        with patch.dict(self.pr, body=self.pr["body"].replace("round 000001", "round 000002")), \
+                self.assertRaisesRegex(ValueError, "archive changed"):
+            self.stage()
+        self.pr["head"]["sha"] = "e"*40
+        with self.assertRaisesRegex(ValueError, "Source changed"):
+            self.stage(first["sha256"])
+        preview = self.stage()
+        self.assertEqual(verify.call_args.args[1:5], (head, "e"*40, "20261231-abcdaaaa", "000001"))
+        self.stage(preview["sha256"])
+        row = json.loads((pr_credit.ARCHIVE / "71.json").read_text())
+        self.assertEqual(row["candidate_commit"], self.bound["candidate_commit"])
+        self.assertEqual(row["experiment_commit"], head)
+        self.assertEqual(row["reviewed_head"], "e"*40)
+        for delta in (dict(sha="e"*40), dict(parents=[dict(sha="0"*40)]),
+                      dict(message=commit["message"].replace("abcdaaaa", "abcdffff")),
+                      dict(message=commit["message"].replace("c"*40, "d"*40))):
+            with patch.dict(commit, delta), self.assertRaises(ValueError):
+                self.stage()
+
     def test_invalid_pr_or_changed_source_stops_before_credit(self):
         preview = self.stage()
         for delta in (dict(head=dict(self.pr["head"], sha="f"*40)),

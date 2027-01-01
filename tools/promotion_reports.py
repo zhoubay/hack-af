@@ -24,10 +24,14 @@ def _require(condition, message):
 
 
 def _api(path, *, redirect=False):
-    """Only the fixed GitHub API origin receives the workflow credential."""
     _require(os.getenv("GITHUB_ACTIONS") == "true" and os.getenv("GITHUB_REPOSITORY") == trial_links.PROJECT
              and os.getenv("GITHUB_REF") == "refs/heads/dev" and os.getenv("GH_TOKEN"),
              "Expected the project's dev Actions job")
+    return _actions_get(path, redirect=redirect)
+
+
+def _actions_get(path, *, redirect=False):
+    """Only the fixed GitHub API origin receives the workflow credential."""
     with closing(http.client.HTTPSConnection("api.github.com", timeout=30)) as conn:
         conn.request("GET", f"/repos/{trial_links.PROJECT}{path}", headers={
             "Authorization": "Bearer " + os.environ["GH_TOKEN"], "User-Agent": "hack-af-history",
@@ -42,10 +46,10 @@ def _api(path, *, redirect=False):
         return json.loads(data)
 
 
-def _download(item):
+def _download(item, *, get=None):
     # A signed storage URL is itself sensitive. Never follow a second redirect or
     # propagate client exceptions that could include its query parameters.
-    location = _api(f"/actions/artifacts/{item['id']}/zip", redirect=True)
+    location = (get or _api)(f"/actions/artifacts/{item['id']}/zip", redirect=True)
     try:
         url = urlsplit(location)
         if (url.scheme == "https" and url.port in (None, 443) and url.username is None

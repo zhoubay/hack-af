@@ -16,6 +16,7 @@ RELATIONS = (*ADOPTION, "replicates", "challenges", "replaces", "compares")
 ROLES = ("idea", "implementation", "integration", "replication", "counterexample")
 # Preserve the literal bot login. Stripping the suffix could credit an unrelated user.
 INTEGRATION_APP = (375041201, "zhoubay-hack-af-agent[bot]")
+PROMOTION_REASON = "Submitted the archived implementation for promotion."
 
 
 def integration_author(user):
@@ -59,6 +60,30 @@ def _quick(ref, *, client=None, ledger=None, repo=None):
                 **{k: record[k] for k in fields})
 
 
+def _verify_change(repo, base, candidate, tip, merged, *, pinned_merge, adoption):
+    """Bind credit to the original PR patch and, for archives, the exact accepted tree."""
+    from tools import improve_review, rounds
+
+    paths = improve_review._git(repo, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
+                                "--no-textconv", base, candidate, "--", "submission/", rounds.EXPERIMENTS)
+    require(paths, "Expected a predictor change")
+    root = rounds.EXPERIMENTS.encode()
+    if any(p == root or p.startswith(root + b"/") for p in paths.split(b"\0")):
+        require(not adoption, "Quick adoption requires an integrated official predictor change")
+        plan = rounds.experiment_plan(repo, base, candidate)
+        require(plan and plan["submission"] != plan["frozen"]["submission"], "Expected a predictor change")
+        if merged:
+            path = rounds.experiment_path(plan["experiment"])
+            require(rounds.experiment_plan(repo, tip, merged) == plan
+                    and rounds.trees(repo, merged, path) == rounds.trees(repo, candidate, path),
+                    "Verify the exact experiment accepted at integration")
+        return
+    if pinned_merge:
+        require(improve_review._git(repo, "diff", "--name-only", "--no-ext-diff", "--no-textconv",
+                                    tip, merged, "--", "submission/"),
+                "No predictor change survived integration")
+
+
 def _identity(repo, client, ref, line, *, ledger=None, submitted=None):
     """Recheck IDs on both preview and acceptance. Never trust names supplied in a draft."""
     from tools import experiment_archive, improve_review
@@ -75,7 +100,7 @@ def _identity(repo, client, ref, line, *, ledger=None, submitted=None):
                 and data["head"]["sha"] == candidate, "PR head or target changed")
         # A contributor must not attribute earlier dev changes to a later docs-only PR.
         # For a merged PR reconstruct the pre-integration tip from the accepted merge.
-        tip = line[-1]
+        tip, merged = line[-1], None
         if data.get("merged"):
             merged = data["merge_commit_sha"]
             require(merged in line and line.index(merged) > 0, "Fetch the integrated dev history")
@@ -86,13 +111,9 @@ def _identity(repo, client, ref, line, *, ledger=None, submitted=None):
             require(data.get("merged") is True and data["merge_commit_sha"] == ref["merge"],
                     "Review the final integrated PR revision")
             require(not submitted or submitted < data["merged_at"], "Quick work must precede the downstream merge")
-            require(improve_review._git(repo, "diff", "--name-only", "--no-ext-diff", "--no-textconv",
-                                        tip, ref["merge"], "--", "submission/"),
-                    "No predictor change survived integration")
         require(base in line and improve_review._git(repo, "merge-base", "--all", tip, candidate)
                 .decode().split() == [base], "Fetch the exact PR head and use its unique dev merge base")
-        require(improve_review._git(repo, "diff", "--name-only", "--no-ext-diff", "--no-textconv",
-                                   base, candidate, "--", "submission/"), "Expected a predictor change")
+        _verify_change(repo, base, candidate, tip, merged, pinned_merge="merge" in ref, adoption=bool(submitted))
         digest = sha256(improve_review.patch_bytes(repo, base, candidate)).hexdigest()
         author = data["user"]
         if author.get("type") or author["id"] == INTEGRATION_APP[0]:
@@ -138,6 +159,8 @@ def _check_review(row):
 
 def _validate(row, *, resolved):
     fields = {"id", "target", "roles", "reason", "sources"}
+    if resolved and isinstance(row, dict) and "experiment_merge" in row:
+        fields.add("experiment_merge")
     require(isinstance(row, dict) and (set(row) == fields or resolved and set(row) == fields | {"review"}),
             "Supply decision id, target, roles, reason and sources")
     number(row["id"])
@@ -185,7 +208,13 @@ def _validate(row, *, resolved):
         seen.add(item["candidate_commit"])
     target, *refs = [item["ref"] for item in items] if resolved else items
     require("quick" not in target, "Quick requests are sources only")
-    if any("quick" in ref and s["kind"] in ADOPTION for ref, s in zip(refs, sources)):
+    adopted = any("quick" in ref and s["kind"] in ADOPTION for ref, s in zip(refs, sources))
+    if "experiment_merge" in row:
+        require(adopted and "merge" in target and improve_contract._oid(row["experiment_merge"])
+                and row["experiment_merge"] != target["merge"]
+                and "integration" in roles and "implementation" not in roles,
+                "Bind promotion credit to the original experiment and the integrating PR")
+    elif adopted:
         require("merge" in target and "implementation" in roles,
                 "Confirm adoption on the final PR merge and describe its implementation")
     if "review" in row:
@@ -209,6 +238,28 @@ def _distinct(sources):
     return list(unique.values())
 
 
+def implementation_commit(repo, merge):
+    """A promotion copies code that was already fixed when its archive landed."""
+    from tools import lineage, revisions
+    return lineage.promotion_archive(repo, merge, revisions.parents(repo, merge)) or merge
+
+
+def resolve_adoption(repo, row, line):
+    """Keep consent and review bound to the PR while identifying a copied implementation."""
+    merge = row["target"]["ref"].get("merge")
+    if merge and (adopted := _adopted(row["sources"])):
+        source = implementation_commit(repo, merge)
+        prior = line[:line.index(source)]
+        require(all(s["source"]["base_commit"] in prior for s in adopted),
+                "Quick work must precede the archived implementation" if source != merge
+                else "Quick work must precede the downstream merge")
+        if source != merge:
+            roles = ["integration" if r == "implementation" else r for r in row["roles"]]
+            row = dict(row, experiment_merge=source, roles=list(dict.fromkeys(roles)))
+    _validate(row, resolved=True)
+    return row
+
+
 def prepare(repo, client, decision, line):
     _validate(decision, resolved=False)
     ledger = None
@@ -219,11 +270,7 @@ def prepare(repo, client, decision, line):
                for s in decision["sources"]]
     submitted = max((s["source"]["created_at"] for s in _adopted(sources)), default=None)
     target = _identity(repo, client, decision["target"], line, submitted=submitted)
-    row = dict(decision, target=target, sources=_distinct(sources))
-    _validate(row, resolved=True)
-    if merge := target["ref"].get("merge"):
-        require(all(s["source"]["base_commit"] in line[:line.index(merge)] for s in _adopted(sources)),
-                "Quick work must precede the downstream merge")
+    row = resolve_adoption(repo, dict(decision, target=target, sources=_distinct(sources)), line)
     require(len(attempts.encode(row)) <= attempts.LIMIT, "Credit file too large")
     return row
 
@@ -263,13 +310,24 @@ def attributions(history):
                 or "review" in row and row["review"]["base"] != promotion["base_commit"]
                 or versions[merge]["parents"] != [promotion["base_commit"], ref["head"]]):
             continue
+        source = versions[merge].get("experiment_merge")
+        adopted = _adopted(row["sources"])
+        if not adopted:
+            continue
+        require(row.get("experiment_merge") == source, "Verify the reviewed implementation source")
+        cutoff = order.get(source or merge, -1)
         methods = [dict(quick=s["source"]["ref"]["quick"], contributor=s["source"]["contributor"],
-                        reason=s["reason"]) for s in _adopted(row["sources"])
-                   if order.get(s["source"]["base_commit"], order[merge]) < order[merge]]
+                        reason=s["reason"]) for s in adopted
+                   if order.get(s["source"]["base_commit"], order[merge]) < cutoff]
         if methods:
             require(merge not in result, "Use one attribution decision per merge")
-            result[merge] = dict(methods=methods, implementation=dict(
-                contributor=target["contributor"], reason=row["reason"]))
+            if source:
+                result[merge] = dict(methods=methods, implementation=dict(
+                    contributor=None, experiment_merge=source, reason=row["reason"]),
+                    integration=dict(contributor=target["contributor"], reason=PROMOTION_REASON))
+            else:
+                result[merge] = dict(methods=methods, implementation=dict(
+                    contributor=target["contributor"], reason=row["reason"]))
     return result
 
 
@@ -311,8 +369,12 @@ def project(works, check=False, commits=None):
         key = node(row["target"])
         require(key not in targets, "Use one credit decision per exact target")
         targets.add(key)
+        reasons = {role: row["reason"] for role in row["roles"]}
+        if source := row.get("experiment_merge"):
+            works[key]["experiment_merge"] = source
+            reasons["integration"] = PROMOTION_REASON
         works[key].update(status="reviewed_contribution",
-            roles=[dict(role=role, reason=row["reason"]) for role in row["roles"]],
+            roles=[dict(role=role, reason=reason) for role, reason in reasons.items()],
             references=[dict(attempt_id=node(s["source"]), kind=s["kind"], reason=s["reason"],
                              version=s["source"]["ref"])
                         for s in row["sources"]])

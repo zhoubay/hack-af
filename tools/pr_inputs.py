@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 
-from tools import dev_branch, experiment_archive, improve_publish, improve_review, trial_links
+from tools import dev_branch, experiment_archive, improve_publish, improve_review, rounds, trial_links
 from tools.attempts import require
 from tools.improve_contract import _oid
 
@@ -79,9 +79,11 @@ def _verify(work, base, row):
     bases = _git(work, "merge-base", "--all", base, head).decode().split()
     require(len(bases) == 1 and _oid(bases[0]), f"PR #{number} needs a unique merge base")
     ancestor = bases[0]
-    require(_git(work, "diff-tree", "-r", "--no-renames", "--name-only", ancestor, head,
-                 "--", "submission/"), f"PR #{number} has no submission/ changes")
-    digest = experiment_archive.submission_digest(experiment_archive._files(work, head))
+    require(head != ancestor, f"PR #{number} has no submission/ changes")
+    source = rounds.reference(work, ancestor, head)
+    require(source != head or rounds.changed(work, ancestor, head, "submission/"),
+            f"PR #{number} has no submission/ changes")
+    digest = experiment_archive.submission_digest(experiment_archive._files(work, source))
     return dict(row, merge_base=ancestor, submission_sha256=digest)
 
 
@@ -130,6 +132,7 @@ def stage(repo, rows, root, temp):
         folder = root / "pr" / str(row["number"])
         folder.mkdir(parents=True)
         raw = temp / f"pr-{row['number']}"
-        revisions.snapshot(repo, row["head_commit"], raw)
+        source = rounds.reference(repo, row["merge_base"], row["head_commit"])
+        revisions.snapshot(repo, source, raw)
         digest = freeze_submission(raw / "submission", folder / "submission")
         require(digest == row["submission_sha256"], "PR predictor differs from the pinned digest")

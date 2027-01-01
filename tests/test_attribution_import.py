@@ -1,11 +1,14 @@
 """Replay manual and automatic pre-merge decisions against real two-parent Git history."""
 from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import test_quick_credit as fixture
 from tools import (attribution_auto as auto, attribution_gate as gate, attribution_import as importer,
-                   attribution_signals, leaderboard, leaderboard_page, open_credit, quick_experiments as quick)
+                   attribution_signals, credit_page, credits, leaderboard, leaderboard_page, leaderboard_profiles, lineage,
+                   open_credit, quick_experiments as quick, rounds, submit)
 from tools.improve_review import _git
 
 
@@ -42,16 +45,136 @@ class ImportTests(unittest.TestCase):
         self.data["dev"] = t.merge
         t.pr.update(merge_commit_sha=t.merge, head=dict(sha=t.head), user=author or dict(
             type="Bot", id=375041201, login="zhoubay-hack-af-agent[bot]"))
+        return self.automatic_comment(tree)
+
+    def automatic_comment(self, tree):
+        t = self.t
         report = gate.evaluate(dict(t.pr, attribution_tree=tree), [], list(quick.reviewed()), [], 13)
         binding = report["bindings"][fixture.QID]
         kind, reason = attribution_signals.rule(dict(exact=True), True)
         self.comment.update(user=fixture.BOT, body=auto.receipt(fixture.QID, binding, "rules", kind, reason))
         return report["bindings"]
 
+    def round_adoption(self):
+        t = self.t
+
+        def git(*args):
+            return _git(t.repo, *args).decode().strip()
+
+        def merge(base, head, pr):
+            return git("commit-tree", head + "^{tree}", "-p", base, "-p", head, "-m", f"Merge pull request #{pr}")
+
+        git("config", "user.name", "Private Git name")
+        git("config", "user.email", "fixture@example.invalid")
+        git("checkout", "-q", "--detach", t.base)
+        for name in rounds.EVALUATOR:
+            path = t.repo / ("benchmark/kit" if name == "benchmark" else name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"fixture\n")
+        git("add", "--", *rounds.EVALUATOR)
+        git("commit", "-qm", "Scoring kit")
+        initial = git("rev-parse", "HEAD")
+        _, opening = submit.open_round(t.repo, initial)
+        start = merge(initial, opening, 40)
+        git("checkout", t.source, "--", "submission")
+        branch, experiment = submit.submit(t.repo, start)
+        dev = merge(start, experiment, 41)
+        _, t.head = submit.promote(t.repo, dev, branch.split("/")[-1])
+        t.merge = self.data["dev"] = merge(dev, t.head, 42)
+        t.pr.update(merge_commit_sha=t.merge, head=dict(sha=t.head), user=dict(
+            type="User", id=102, login="Maintainer"))
+        t.pr["base"]["sha"] = dev
+        t.line = lineage.first_parent(t.repo, None, t.merge)
+        t.draft.update(target=dict(pr=42, base=dev, head=t.head, merge=t.merge))
+        git("update-ref", "refs/pull/42/merge", t.merge)
+        self.automatic_comment(git("rev-parse", t.merge + "^{tree}"))
+        return start, dev
+
+    def test_quick_must_precede_the_archive_even_when_the_patch_matches(self):
+        t = self.t
+        _, dev = self.round_adoption()
+        # A later Quick can contain the identical patch. Its verified baseline
+        # already includes the archive, so it cannot have inspired that archive.
+        record = quick.get(fixture.QID)
+        late = dict(record, base_commit=dev)
+        with patch.object(quick, "reviewed", return_value=[late]):
+            self.assertEqual(self.stage()["skipped"], {"42": "missing-or-stale-review"})
+        wrong = dict(t.prepare()["sources"][0]["source"], base_commit=dev)
+        with patch.object(open_credit, "_quick", return_value=wrong), \
+                self.assertRaisesRegex(ValueError, "precede the archived implementation"):
+            t.prepare()
+        remote = gate.experiment_archive._remote
+
+        def local(work, origin, action, *args):
+            self.assertIsNone(origin)
+            return remote(work, t.repo, action, *args)
+
+        with patch.object(gate.experiment_archive, "_remote", side_effect=local):
+            for source in (record, late):
+                pr = deepcopy(t.pr)
+                with TemporaryDirectory() as work:
+                    hits = gate._inspect(Path(work), pr, [source])
+                self.assertEqual(pr["attribution_patch"], record["patch_sha256"])
+                report = gate.evaluate(pr, [self.comment], [source], hits, 13)
+                if source is late:
+                    self.assertFalse(report["ready"])
+                    self.assertIn("already contained", report["pending"][0])
+                    self.assertFalse(report["decisions"])
+                else:
+                    self.assertTrue(report["ready"])
+                    self.assertEqual(report["decisions"][fixture.QID]["method"], "rules")
+
+    def test_quick_adoption_distinguishes_archive_implementation_and_integration(self):
+        t = self.t
+        start, dev = self.round_adoption()
+        manual = t.prepare()
+        self.assertEqual((manual["experiment_merge"], manual["roles"]), (dev, ["integration"]))
+        with patch.dict(t.draft, experiment_merge=dev), self.assertRaises(ValueError):
+            t.prepare()
+        result = self.stage(write=True)
+        self.assertEqual(result["imported"], {"42": self.comment["id"]})
+        open_credit.REVIEWED.update(result["pins"])
+        row, = open_credit.reviewed(check=True)
+        self.assertEqual((row["experiment_merge"], row["roles"]), (dev, ["integration"]))
+        self.assertEqual(row["target"]["ref"], t.draft["target"])
+        graph = credits.build(t.line, rows=[], check=True)
+        roles = {p["contributor"]: p["open_roles"] for p in graph["contributors"]}
+        self.assertEqual(roles, {"BNSWT": {"idea": 1}, "Maintainer": {"integration": 1}})
+        self.assertIn(f"/commit/{dev}\">Archived implementation", credit_page.render(graph))
+        history = t.history()
+        history["versions"].insert(1, dict(history["versions"][0], commit=dev, evaluations=[]))
+        history["versions"][-1].update(lineage.metadata(t.repo, t.merge))
+        history["promotions"][0].update(base_commit=dev)
+        board = leaderboard.build(history)
+        promotion, = board["promotions"]
+        credit = promotion["attribution"]
+        self.assertEqual(credit["integration"]["contributor"], "Maintainer")
+        self.assertIsNone(credit["implementation"]["contributor"])
+        self.assertEqual(credit["implementation"]["experiment_merge"], dev)
+        self.assertIn("**Implementation** [experiment #41]", leaderboard.markdown(board, str))
+        public = leaderboard_page._contributors(promotion, {})
+        self.assertIn("/pull/41", public)
+        self.assertNotIn("Private Git name", public)
+        client = Mock()
+        client.api.return_value = [dict(number=41, merged_at="2026-12-29", merge_commit_sha=dev,
+            base=t.pr["base"], user=dict(type="User", login="Alice"))]
+        with patch.object(leaderboard_profiles, "ROOT", t.repo), \
+                patch.object(leaderboard_profiles.improve_publish, "GitHub", return_value=client), \
+                patch.object(leaderboard_profiles, "_accounts", return_value={}):
+            page = leaderboard_page.render(board, github=True)
+        for role, account in (("Method source", "BNSWT"), ("Implementation", "Alice"), ("Integration", "Maintainer")):
+            self.assertIn(f'<b>{role}</b> <a href="https://github.com/{account}"', page)
+        self.assertNotIn("Private Git name", page)
+        history["versions"][-1]["experiment_merge"] = start
+        with self.assertRaisesRegex(ValueError, "implementation source"):
+            leaderboard.build(history)
+
     def test_automatic_proof_uses_merge_parent_even_when_api_base_is_stale(self):
         self.auto_adoption()
         self.t.pr["base"]["sha"] = "f" * 40
-        self.assertEqual(self.stage()["imported"], {"42": self.comment["id"]})
+        with patch.object(open_credit, "_identity", wraps=open_credit._identity) as verify:
+            self.assertEqual(self.stage()["imported"], {"42": self.comment["id"]})
+        self.assertEqual(verify.call_args.kwargs["submitted"], quick.get(fixture.QID)["created_at"])
 
     def test_automatic_integration_preserves_bot_identity_and_consent(self):
         self.auto_adoption()

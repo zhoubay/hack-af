@@ -5,6 +5,14 @@ from pathlib import Path
 import re
 import subprocess
 
+_DEVICE = re.compile(rb"(?:CON|NUL|AUX|PRN|COM[0-9]|LPT[0-9])(?:\..*)?", re.I)
+
+
+def portable_component(name: bytes) -> bool:
+    """Check a single Git path component before materializing or archiving it."""
+    return bool(re.fullmatch(rb"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", name)
+                and not name.endswith(b".") and not _DEVICE.fullmatch(name))
+
 
 def _git(repo, *args):
     return subprocess.check_output(
@@ -63,8 +71,7 @@ def snapshot(repo: Path, oid: str, target: Path) -> None:
                 raise ValueError("Catalog exceeds 256 KiB")
         else:
             if (parts[0] != "submission" or not 2 <= len(parts) <= 10
-                    or any(not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", p)
-                           for p in parts)):
+                    or not all(portable_component(p.encode()) for p in parts)):
                 raise ValueError("Unsupported Git path")
             budget -= int(size)
             if budget < 0:

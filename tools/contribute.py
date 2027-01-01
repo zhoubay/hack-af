@@ -20,7 +20,7 @@ if __name__ == "__main__":
     sys.path.insert(0, str(ROOT))
 
 from tools import attempt_sharing, cloud_client, community, dev_branch, doctor, improve, improve_publish, publish_preflight
-from tools import experiment_inputs, pr_inputs, quota, quota_host, research_refs, session_client
+from tools import experiment_inputs, pr_inputs, quota, quota_host, research_refs, rounds, session_client
 from tools.cloud_quota import can_reserve
 
 if os.name == "posix":
@@ -245,6 +245,13 @@ def _prepare(args, decision=None):
         checks.append("FAIL  History requires a full clone. Fetch the complete upstream history.")
     github = None
     if args.auto_pr:
+        try:
+            rounds.current(ROOT, base)
+        except (ValueError, subprocess.SubprocessError, OSError) as error:
+            reason = str(error) if isinstance(error, ValueError) else "Fetch the complete upstream history."
+            checks.append(f"FAIL  Cannot submit an experiment. {reason}")
+            return dict(status="blocked", reason=reason, level=3, branch=branch, base_commit=base,
+                        auto_pr=True, tier=args.tier, checks=checks, github=None)
         github = publish_preflight.inspect(ROOT, main=branch, base=base)
         failed = failed or github["status"] not in ("read_checks_passed", "fork_creation_possible")
     guided = args.task or args.guided
@@ -399,9 +406,17 @@ def ci(number, candidate):
     response = client.api(f"{repo}/actions/runs?head_sha={candidate}&event=pull_request&per_page=30")
     jobs = []
     for job in response["workflow_runs"]:
+        links = job.get("pull_requests")
+        source = pr["head"].get("repo") or {}
+        # Fork runs often have no associated PRs. Show a run only for this
+        # exact fork, branch and commit. These are advisory check links.
+        fork_match = (links == [] and type(source.get("id")) is int
+                      and source["id"] != pr["base"]["repo"].get("id")
+                      and (job.get("head_repository") or {}).get("id") == source["id"]
+                      and pr["head"].get("ref") and job.get("head_branch") == pr["head"]["ref"])
         if (job.get("head_sha") == candidate and job.get("path") == ".github/workflows/compare.yml"
                 and job.get("event") == "pull_request" and type(job.get("id")) is int
-                and any(p.get("number") == number for p in job.get("pull_requests", []))):
+                and (fork_match or any(p.get("number") == number for p in links or []))):
             jobs.append({"id": job["id"], "status": job["status"], "conclusion": job["conclusion"]})
     return {"pr_state": pr["state"], "merged": pr["merged"], "checks": jobs}
 
@@ -439,9 +454,18 @@ def outcome(directory, row, online):
                 or pr["base_branch"] != "dev"):
             raise ValueError("Unexpected PR receipt")
         summary["pr"] = f"https://github.com/{PROJECT}/pull/{n}"
+        # Older receipts pushed the measured candidate itself.
+        head = pr.get("experiment_commit", result["candidate_commit"])
+        if not isinstance(head, str) or not re.fullmatch("[0-9a-f]{40}", head):
+            raise ValueError("Invalid PR head")
+        if "experiment_commit" in pr:
+            if (not re.fullmatch(r"[0-9]{8}-[a-f0-9]{8}", pr.get("experiment", ""))
+                    or not re.fullmatch("[0-9]{6}", pr.get("round", "")) or head == pr["candidate"]):
+                raise ValueError("Invalid experiment receipt")
+            summary.update({k: pr[k] for k in ("experiment", "experiment_commit", "round")})
         if online:
             try:
-                summary["github"] = ci(n, result["candidate_commit"])
+                summary["github"] = ci(n, head)
             except (improve_publish.PublishError, ValueError, KeyError, TypeError):
                 summary["github"] = {"status": "unavailable", "hint": "Check PR and Actions read access."}
     return summary
